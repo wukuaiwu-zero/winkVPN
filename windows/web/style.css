@@ -1526,9 +1526,9 @@ dialog::backdrop {
   padding: 9px 15px;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
-  background: rgba(15, 20, 32, 0.88);
+  background: rgba(17, 24, 39, 0.92);
   backdrop-filter: blur(14px);
-  color: var(--text);
+  color: #ffffff;
   font-size: 12.5px;
   font-weight: 500;
   display: none;
