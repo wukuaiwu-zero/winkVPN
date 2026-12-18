@@ -30,7 +30,7 @@ func Open(port int) error {
 			continue
 		}
 		if _, err := os.Stat(bin); err == nil {
-			cmd := exec.Command(bin, appArg, "--window-size=440,760")
+			cmd := exec.Command(bin, appArg, "--window-size=460,820")
 			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 			if err := cmd.Start(); err == nil {
 				return nil

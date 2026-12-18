@@ -2,158 +2,334 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>WinkVPN · Switch 加速控制台</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
+  <div class="ambient-bg" aria-hidden="true"></div>
+
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <span class="dot" id="statusDot"></span>
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="28" height="28" fill="none">
+            <rect x="2" y="3" width="10.5" height="22" rx="5.25" fill="url(#joyL)" />
+            <rect x="15.5" y="3" width="10.5" height="22" rx="5.25" fill="url(#joyR)" />
+            <circle cx="7.25" cy="9.5" r="1.8" fill="#080A0F" />
+            <path d="M18.8 17.5a2 2 0 0 0 3.9 0" stroke="#080A0F" stroke-width="1.9" stroke-linecap="round" />
+            <circle cx="20.75" cy="10" r="1.8" fill="#080A0F" />
+            <defs>
+              <linearGradient id="joyL" x1="2" y1="3" x2="12.5" y2="25" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#00D2FF" />
+                <stop offset="1" stop-color="#3B82F6" />
+              </linearGradient>
+              <linearGradient id="joyR" x1="15.5" y1="3" x2="26" y2="25" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#FF5E74" />
+                <stop offset="1" stop-color="#E11D48" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
         <div>
           <div class="brand-title">WinkVPN</div>
-          <div class="brand-sub" id="statusSub">检测状态中...</div>
+          <div class="brand-status">
+            <span class="dot" id="statusDot"></span>
+            <span class="brand-sub" id="statusSub">检测状态中...</span>
+          </div>
         </div>
       </div>
+
       <div class="topbar-actions">
-        <button class="badge-btn hidden" id="elevateBtn" title="需要管理员权限才能创建虚拟网卡和网关转发">提权运行</button>
+        <button type="button" class="badge-btn hidden" id="elevateBtn" title="需要管理员权限才能创建虚拟网卡和网关转发">
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true">
+            <path d="M8 1.5L2.5 3.8v3.9c0 3.4 2.3 6.3 5.5 7 3.2-.7 5.5-3.6 5.5-7V3.8L8 1.5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M8 5.2v3.3m0 2.1h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <span>提权运行</span>
+        </button>
         <span class="pill" id="modeBadge">仅 Switch</span>
       </div>
     </header>
 
-    <nav class="tabs">
-      <button class="tab active" data-tab="home">加速</button>
-      <button class="tab" data-tab="nodes">节点</button>
-      <button class="tab" data-tab="settings">设置</button>
+    <nav class="tabs" role="tablist" aria-label="主功能导航" style="--tab-index: 0;">
+      <span class="tab-glider" aria-hidden="true"></span>
+      <button type="button" class="tab active" role="tab" aria-selected="true" aria-controls="tab-home" data-tab="home" data-idx="0">
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
+          <path d="M9.2 1.8L3.8 8.9h4.1l-1.1 5.3 5.4-7.1H8.1l1.1-5.3z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+        </svg>
+        <span>加速</span>
+      </button>
+      <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-nodes" data-tab="nodes" data-idx="1">
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.45"/>
+          <path d="M2.5 8h11M8 2a9.2 9.2 0 0 1 0 12M8 2a9.2 9.2 0 0 0 0 12" stroke="currentColor" stroke-width="1.3"/>
+        </svg>
+        <span>节点</span>
+        <span class="tab-count hidden" id="nodeCountBadge">0</span>
+      </button>
+      <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-settings" data-tab="settings" data-idx="2">
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
+          <path d="M6.7 2.1h2.6l.4 1.6a4.7 4.7 0 0 1 1.2.7l1.5-.6 1.3 2.2-1.2 1.1c.1.3.1.6.1.9s0 .6-.1.9l1.2 1.1-1.3 2.2-1.5-.6c-.4.3-.8.5-1.2.7l-.4 1.6H6.7l-.4-1.6a4.7 4.7 0 0 1-1.2-.7l-1.5.6-1.3-2.2 1.2-1.1a3.7 3.7 0 0 1 0-1.8L2.3 6l1.3-2.2 1.5.6c.4-.3.8-.5 1.2-.7l.4-1.6z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+          <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.35"/>
+        </svg>
+        <span>设置</span>
+      </button>
     </nav>
 
     <!-- Tab 1: Home -->
-    <section class="panel active" id="tab-home">
+    <section class="panel active" id="tab-home" role="tabpanel">
       <div class="card hero-card">
         <div class="hero-top">
-          <div>
-            <div class="muted small">当前选用节点</div>
-            <div class="node-title" id="currentNode">未选择节点</div>
-          </div>
+          <button type="button" class="node-chip" id="currentNodeBtn" title="点击切换节点">
+            <span class="node-chip-dot" aria-hidden="true"></span>
+            <span class="node-chip-meta">
+              <span class="node-chip-label">当前节点</span>
+              <span class="node-title" id="currentNode">未选择节点</span>
+            </span>
+            <svg class="node-chip-arrow" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M6 3.5L10.5 8 6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
           <span class="nat-badge" id="natBadge">NAT 未测</span>
         </div>
 
-        <button class="primary-btn" id="boostBtn">开启 Switch 加速</button>
+        <div class="orb-stage">
+          <button type="button" class="power-orb" id="boostBtn" aria-live="polite">
+            <span class="orb-pulse orb-pulse-1" aria-hidden="true"></span>
+            <span class="orb-pulse orb-pulse-2" aria-hidden="true"></span>
+            <svg class="orb-spinner" viewBox="0 0 124 124" aria-hidden="true">
+              <circle cx="62" cy="62" r="57" fill="none" stroke="url(#spinGrad)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="90 270" />
+              <defs>
+                <linearGradient id="spinGrad" x1="0" y1="0" x2="124" y2="124" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#00D2FF" />
+                  <stop offset="1" stop-color="#10B981" />
+                </linearGradient>
+              </defs>
+            </svg>
+            <span class="orb-core">
+              <svg class="orb-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" aria-hidden="true">
+                <path d="M12 3v8" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/>
+                <path d="M6.4 6.7a7.8 7.8 0 1 0 11.2 0" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              </svg>
+              <span class="orb-label" id="boostLabel">开启加速</span>
+              <span class="orb-sub" id="boostSubLabel">点击启动透明网关</span>
+            </span>
+          </button>
+        </div>
 
         <div class="stats-row">
           <div class="stat-box">
-            <span class="muted small">下载速率</span>
-            <strong id="downSpeed">0 B/s</strong>
+            <span class="stat-head"><i class="stat-dot down" aria-hidden="true"></i>下载速率</span>
+            <strong class="tabular" id="downSpeed">0 B/s</strong>
           </div>
           <div class="stat-box">
-            <span class="muted small">上传速率</span>
-            <strong id="upSpeed">0 B/s</strong>
+            <span class="stat-head"><i class="stat-dot up" aria-hidden="true"></i>上传速率</span>
+            <strong class="tabular" id="upSpeed">0 B/s</strong>
           </div>
           <div class="stat-box">
-            <span class="muted small">UDP 延迟</span>
-            <strong id="natRtt">--</strong>
+            <span class="stat-head"><i class="stat-dot rtt" aria-hidden="true"></i>UDP 延迟</span>
+            <strong class="tabular" id="natRtt">--</strong>
           </div>
         </div>
-        <div class="hint-line" id="natDetail"></div>
+
+        <div class="sparkline-wrap" aria-hidden="true">
+          <svg id="trafficSpark" viewBox="0 0 320 44" preserveAspectRatio="none">
+            <defs>
+              <linearGradient id="sparkDownGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#00D2FF" stop-opacity="0.32" />
+                <stop offset="100%" stop-color="#00D2FF" stop-opacity="0" />
+              </linearGradient>
+            </defs>
+            <path id="sparkDownArea" d="" fill="url(#sparkDownGrad)" />
+            <path id="sparkDownLine" d="" fill="none" stroke="#00D2FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path id="sparkUpLine" d="" fill="none" stroke="#A78BFA" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.85" />
+          </svg>
+        </div>
+
+        <div class="hero-footer">
+          <div class="hint-line" id="natDetail">启动后点击右侧「测 NAT」检测联机等级</div>
+          <button type="button" class="chip-btn" id="testNatBtn">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.5 2"/>
+              <circle cx="8" cy="8" r="2.2" fill="currentColor"/>
+            </svg>
+            <span>测 NAT</span>
+          </button>
+        </div>
       </div>
 
       <div class="card">
         <div class="card-header">
-          <span>Switch 网络填写参数（只需填一次）</span>
-          <button class="text-btn" id="testNatBtn">测 NAT</button>
+          <div class="card-title-group">
+            <span>Switch 网络填写参数</span>
+            <span class="mini-pill">只需填一次</span>
+          </div>
+          <span class="muted tiny">点击参数即可复制</span>
         </div>
+
         <div class="kv-grid">
-          <div class="kv"><span>IP 地址</span><strong id="nsIP">--</strong></div>
-          <div class="kv"><span>子网掩码</span><strong id="nsMask">--</strong></div>
-          <div class="kv"><span>网关</span><strong id="nsGateway">--</strong></div>
-          <div class="kv"><span>首选 DNS</span><strong id="nsDNS1">--</strong></div>
-          <div class="kv"><span>备用 DNS</span><strong>223.5.5.5</strong></div>
+          <button type="button" class="kv kv-copy" data-copy-target="nsIP">
+            <span class="kv-meta"><span>IP 地址</span><strong id="nsIP">--</strong></span>
+            <span class="copy-ico" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="kv kv-copy" data-copy-target="nsMask">
+            <span class="kv-meta"><span>子网掩码</span><strong id="nsMask">--</strong></span>
+            <span class="copy-ico" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="kv kv-copy" data-copy-target="nsGateway">
+            <span class="kv-meta"><span>网关</span><strong id="nsGateway">--</strong></span>
+            <span class="copy-ico" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="kv kv-copy" data-copy-target="nsDNS1">
+            <span class="kv-meta"><span>首选 DNS</span><strong id="nsDNS1">--</strong></span>
+            <span class="copy-ico" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="kv kv-copy kv-span" data-copy-target="nsDNS2">
+            <span class="kv-meta"><span>备用 DNS</span><strong id="nsDNS2">223.5.5.5</strong></span>
+            <span class="copy-ico" aria-hidden="true"></span>
+          </button>
         </div>
-        <p class="muted small note">提示：在 Switch「互联网设置」选当前 Wi-Fi/有线 → 更改设置 → IP 地址与 DNS 均改为「手动」并填入上方参数。</p>
+
+        <div class="disclosure" id="guideDisclosure">
+          <button type="button" class="disclosure-trigger" aria-expanded="false" aria-controls="guideBody">
+            <span>如何配置 Nintendo Switch？</span>
+            <svg class="disclosure-chev" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <div class="disclosure-body" id="guideBody">
+            <div class="disclosure-inner">
+              <ol class="guide-steps">
+                <li>打开 Switch <strong>系统设置 → 互联网 → 互联网设置</strong>，选中当前 Wi-Fi 或有线网络，进入 <strong>更改设置</strong>。</li>
+                <li>将 <strong>IP 地址设置</strong> 改为「手动」，依次填入上方 <strong>IP 地址 / 子网掩码 / 网关</strong>。</li>
+                <li>将 <strong>DNS 设置</strong> 改为「手动」，首选填 PC 网关 IP，备用填 <code>223.5.5.5</code>，保存并测试连接。</li>
+              </ol>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="card">
         <div class="card-header">
-          <span>手机免切屏遥控 / 远程唤醒</span>
-          <span class="muted small" id="pcMac">--</span>
+          <span>手机免切屏遥控 / WOL</span>
+          <button type="button" class="mac-chip hidden" id="pcMacBtn" data-copy-target="pcMacVal" title="点击复制 MAC">
+            <span id="pcMac">--</span>
+          </button>
+          <span class="sr-only" id="pcMacVal"></span>
         </div>
         <div class="remote-row">
           <div class="qr-wrap" id="qrBox"></div>
           <div class="remote-info">
-            <div class="muted small">同局域网手机扫码或访问：</div>
-            <div class="mono-box" id="remoteUrl">--</div>
-            <div class="muted small">配套 Android 端可直接用上方 IP 与 MAC 一键 WOL 唤醒台式机。</div>
+            <div class="muted tiny">同局域网手机扫码或在 Android App 中连接：</div>
+            <button type="button" class="mono-box kv-copy" id="remoteUrlBtn" data-copy-target="remoteUrl">
+              <span id="remoteUrl">--</span>
+              <span class="copy-ico" aria-hidden="true"></span>
+            </button>
+            <div class="muted tiny">台式机与 Switch 共用显示器时，用手机即可唤醒开机、切节点与定时关机。</div>
           </div>
         </div>
       </div>
     </section>
 
     <!-- Tab 2: Nodes -->
-    <section class="panel" id="tab-nodes">
+    <section class="panel" id="tab-nodes" role="tabpanel">
       <div class="toolbar">
-        <div class="seg">
-          <button class="seg-btn active" data-filter="gaming">联机/全协议</button>
-          <button class="seg-btn" data-filter="all">全部节点</button>
+        <div class="seg" id="nodeFilterSeg">
+          <span class="seg-glider" aria-hidden="true"></span>
+          <button type="button" class="seg-btn active" data-filter="gaming">联机 UDP</button>
+          <button type="button" class="seg-btn" data-filter="all">全部节点</button>
         </div>
-        <button class="secondary-btn" id="testAllBtn">批量测速</button>
+        <button type="button" class="secondary-btn" id="testAllBtn">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+            <path d="M8.5 2L4 9h4l-.5 5L12 7H8l.5-5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+          </svg>
+          <span>批量测速</span>
+        </button>
       </div>
+      <div class="node-summary muted tiny" id="nodeSummary"></div>
       <div class="node-list" id="nodeList">
         <div class="empty">暂无节点，请先在「设置」中填入订阅链接并更新。</div>
       </div>
     </section>
 
     <!-- Tab 3: Settings -->
-    <section class="panel" id="tab-settings">
+    <section class="panel" id="tab-settings" role="tabpanel">
       <div class="card">
-        <div class="card-header"><span>订阅配置</span><span class="muted small" id="subUpdated">--</span></div>
+        <div class="card-header">
+          <span>订阅配置</span>
+          <span class="mini-pill" id="subUpdated">--</span>
+        </div>
         <label class="field-label" for="subUrlInput">Clash / sing-box 订阅链接</label>
-        <input class="input" id="subUrlInput" type="url" placeholder="https://..." />
+        <input class="input" id="subUrlInput" type="url" placeholder="https://..." autocomplete="off" spellcheck="false" />
         <div class="btn-row">
-          <button class="secondary-btn full" id="saveSubBtn">保存并更新订阅</button>
+          <button type="button" class="primary-soft-btn full" id="saveSubBtn">保存并更新订阅</button>
         </div>
       </div>
 
       <div class="card">
         <div class="card-header"><span>加速与系统行为</span></div>
         <div class="setting-item">
-          <div>
-            <div>分流模式</div>
-            <div class="muted small">「仅 Switch」时电脑本身全部直连，不抢电脑网速</div>
+          <div class="setting-copy">
+            <div class="setting-title">分流模式</div>
+            <div class="muted tiny">「仅 Switch」时电脑本身全部直连，不抢网速</div>
           </div>
-          <select class="select" id="modeSelect">
-            <option value="console_only">仅 Switch 加速</option>
-            <option value="global_rule">全局规则分流</option>
-          </select>
+          <div class="seg seg-compact" id="modeSeg" role="radiogroup" aria-label="分流模式">
+            <span class="seg-glider" aria-hidden="true"></span>
+            <button type="button" class="seg-btn active" data-mode="console_only">仅 Switch</button>
+            <button type="button" class="seg-btn" data-mode="global_rule">全局规则</button>
+          </div>
         </div>
         <div class="setting-item" id="autoStartRow">
-          <div>
-            <div>开机静默自启（托盘常驻）</div>
-            <div class="muted small">开机后台启动且不弹窗，避免和 Switch 抢显示器</div>
+          <div class="setting-copy">
+            <div class="setting-title">开机静默自启</div>
+            <div class="muted tiny">开机常驻托盘且不弹窗，避免和 Switch 抢显示器</div>
           </div>
-          <input type="checkbox" id="autoStartToggle" class="switch" />
+          <label class="toggle" aria-label="开机静默自启">
+            <input type="checkbox" id="autoStartToggle" />
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          </label>
         </div>
       </div>
 
       <div class="card" id="powerCard">
-        <div class="card-header"><span>台式机远程电源（手机遥控用）</span></div>
-        <div class="btn-row">
-          <button class="secondary-btn" id="sleepBtn">立即休眠</button>
-          <button class="danger-btn" id="shutdownBtn">60秒后关机</button>
-          <button class="secondary-btn" id="cancelShutdownBtn">取消关机</button>
+        <div class="card-header"><span>台式机远程电源</span><span class="muted tiny">手机遥控用</span></div>
+        <div class="power-grid">
+          <button type="button" class="secondary-btn" id="sleepBtn">立即休眠</button>
+          <button type="button" class="danger-btn" id="shutdownBtn">60秒后关机</button>
+          <button type="button" class="secondary-btn" id="cancelShutdownBtn">取消关机</button>
         </div>
       </div>
 
       <div class="card">
         <div class="card-header">
           <span>内核运行日志</span>
-          <button class="text-btn" id="refreshLogsBtn">刷新</button>
+          <div class="header-actions">
+            <button type="button" class="text-btn" id="copyLogsBtn">复制</button>
+            <button type="button" class="text-btn" id="refreshLogsBtn">刷新</button>
+          </div>
         </div>
         <pre class="log-box" id="logBox">暂无日志</pre>
       </div>
     </section>
+  </div>
 
-    <div class="toast hidden" id="toast"></div>
+  <!-- Native Modal Confirmation Dialog -->
+  <dialog id="confirmDialog" class="modal-dialog" closedby="any" aria-labelledby="confirmTitle">
+    <h1 class="dialog-title" id="confirmTitle">确认操作</h1>
+    <p class="dialog-desc" id="confirmDesc"></p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" class="secondary-btn" value="cancel" autofocus>取消</button>
+      <button type="submit" class="danger-btn" id="confirmOkBtn" value="confirm">确认</button>
+    </form>
+  </dialog>
+
+  <!-- Accessible Toast Region -->
+  <div class="toast-region" role="region" aria-label="系统提示">
+    <div id="toast" class="toast" aria-live="polite" popover="manual">
+      <span class="toast-dot" aria-hidden="true"></span>
+      <span class="toast-msg" id="toastMsg"></span>
+    </div>
   </div>
 
   <script src="/qr.js"></script>
