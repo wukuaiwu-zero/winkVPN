@@ -73,19 +73,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var proxyToggleBtn: Button
 
     private object Palette {
-        const val BG = "#F3F6FB"
+        const val BG = "#F6F7F9"
         const val SURFACE = "#FFFFFF"
-        const val SURFACE_2 = "#EEF2F8"
-        const val INPUT_BG = "#F8FAFC"
-        const val BORDER = "#E2E8F0"
-        const val BORDER_ACTIVE = "#00B4D8"
-        const val TEXT = "#0F172A"
-        const val TEXT_SEC = "#475569"
-        const val MUTED = "#94A3B8"
-        const val ACCENT = "#00B4D8"
-        const val PRIMARY = "#0088CC"
-        const val GREEN = "#10B981"
-        const val CORAL = "#FF4554"
+        const val SURFACE_2 = "#F1F3F5"
+        const val INPUT_BG = "#F9FAFB"
+        const val BORDER = "#E5E7EB"
+        const val BORDER_ACTIVE = "#E60012"
+        const val TEXT = "#111827"
+        const val TEXT_SEC = "#4B5563"
+        const val MUTED = "#9CA3AF"
+        const val ACCENT = "#E60012"
+        const val PRIMARY = "#E60012"
+        const val GREEN = "#16A34A"
+        const val CORAL = "#E60012"
     }
 
     @SuppressLint("SetJavaScriptEnabled")

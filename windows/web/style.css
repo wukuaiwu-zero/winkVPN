@@ -2,32 +2,32 @@
   color-scheme: light;
   interpolate-size: allow-keywords;
 
-  --bg: #f3f6fb;
-  --surface: rgba(255, 255, 255, 0.94);
+  --bg: #f6f7f9;
+  --surface: #ffffff;
   --surface-solid: #ffffff;
-  --surface-2: #eef2f8;
-  --surface-hover: #e4eaf4;
-  --border: rgba(15, 23, 42, 0.08);
-  --border-strong: rgba(15, 23, 42, 0.15);
-  --text: #0f172a;
-  --text-secondary: #475569;
-  --muted: #8492a6;
+  --surface-2: #f1f3f5;
+  --surface-hover: #e9ecef;
+  --border: #e5e7eb;
+  --border-strong: #d1d5db;
+  --text: #111827;
+  --text-secondary: #4b5563;
+  --muted: #9ca3af;
 
-  /* Nintendo Switch Joy-Con Palette */
-  --accent: #00b4d8;
-  --accent-bright: #00c3e3;
-  --accent-2: #0088cc;
-  --active: #10b981;
-  --active-bright: #059669;
-  --coral: #ff4554;
-  --amber: #f59e0b;
+  /* Nintendo Official Store Palette */
+  --accent: #e60012;
+  --accent-bright: #ff1a2b;
+  --accent-2: #cc0010;
+  --active: #16a34a;
+  --active-bright: #22c55e;
+  --coral: #e60012;
+  --amber: #d97706;
 
-  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.04);
-  --shadow-card: 0 6px 24px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
-  --shadow-float: 0 12px 32px rgba(15, 23, 42, 0.12);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.02);
+  --shadow-float: 0 10px 25px rgba(0, 0, 0, 0.08);
 
-  --radius: 18px;
-  --radius-sm: 12px;
+  --radius: 14px;
+  --radius-sm: 10px;
   --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
@@ -100,9 +100,7 @@ body {
 }
 
 .ambient-bg::before {
-  background:
-    radial-gradient(60% 70% at 50% 10%, rgba(0, 180, 216, 0.16), transparent 70%),
-    radial-gradient(35% 50% at 15% 20%, rgba(59, 130, 246, 0.12), transparent 70%);
+  background: radial-gradient(60% 50% at 50% 0%, rgba(230, 0, 18, 0.035), transparent 70%);
   opacity: 1;
 }
 
@@ -353,16 +351,14 @@ body.is-boosting .pill {
 }
 
 .hero-card {
-  border-color: rgba(0, 180, 216, 0.24);
-  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
-  transition: border-color 350ms ease, box-shadow 350ms ease;
+  border-color: var(--border);
+  background: #ffffff;
+  transition: border-color 300ms ease, box-shadow 300ms ease;
 }
 
 body.is-boosting .hero-card {
-  border-color: rgba(16, 185, 129, 0.38);
-  box-shadow:
-    0 12px 32px -8px rgba(16, 185, 129, 0.18),
-    0 2px 6px rgba(15, 23, 42, 0.04);
+  border-color: rgba(230, 0, 18, 0.28);
+  box-shadow: 0 8px 28px -8px rgba(230, 0, 18, 0.12);
 }
 
 .card-header {
@@ -513,35 +509,31 @@ body.is-boosting .node-chip-dot {
 
 .power-orb {
   position: relative;
-  width: 132px;
-  height: 132px;
+  width: 128px;
+  height: 128px;
   border-radius: 50%;
-  border: 2px solid rgba(0, 180, 216, 0.35);
-  background: radial-gradient(circle at 32% 24%, #ffffff 0%, #f0f7ff 75%, #e2effd 100%);
-  color: var(--text);
+  border: none;
+  background: #e60012;
+  color: #ffffff;
   cursor: pointer;
   padding: 0;
   display: grid;
   place-items: center;
   box-shadow:
-    0 0 0 7px rgba(0, 180, 216, 0.08),
-    0 14px 28px -8px rgba(0, 180, 216, 0.25),
-    inset 0 2px 4px rgba(255, 255, 255, 0.9);
+    0 0 0 6px rgba(230, 0, 18, 0.08),
+    0 10px 24px -6px rgba(230, 0, 18, 0.38);
   transition:
-    transform 240ms var(--ease-spring),
-    border-color 320ms ease,
-    box-shadow 320ms ease,
-    background 320ms ease,
-    color 240ms ease;
+    transform 220ms var(--ease-spring),
+    box-shadow 260ms ease,
+    background 260ms ease;
 }
 
 .power-orb:hover:not(:disabled) {
-  transform: translateY(-2px) scale(1.025);
-  border-color: var(--accent);
+  transform: translateY(-2px) scale(1.02);
+  background: #cc0010;
   box-shadow:
-    0 0 0 9px rgba(0, 180, 216, 0.13),
-    0 18px 34px -8px rgba(0, 180, 216, 0.34),
-    inset 0 2px 4px rgba(255, 255, 255, 0.95);
+    0 0 0 8px rgba(230, 0, 18, 0.12),
+    0 14px 28px -6px rgba(230, 0, 18, 0.45);
 }
 
 .power-orb:active:not(:disabled) {
@@ -553,23 +545,18 @@ body.is-boosting .node-chip-dot {
 }
 
 body.is-boosting .power-orb {
-  border-color: rgba(16, 185, 129, 0.7);
-  background: radial-gradient(circle at 32% 24%, #ecfdf5 0%, #d1fae5 70%, #a7f3d0 100%);
-  color: #065f46;
+  background: #111827;
+  color: #ffffff;
   box-shadow:
-    0 0 0 7px rgba(16, 185, 129, 0.14),
-    0 16px 34px -8px rgba(16, 185, 129, 0.35),
-    inset 0 2px 4px rgba(255, 255, 255, 0.85);
+    0 0 0 6px rgba(17, 24, 39, 0.08),
+    0 12px 26px -6px rgba(17, 24, 39, 0.32);
 }
 
 body.is-boosting .power-orb:hover:not(:disabled) {
-  border-color: rgba(255, 69, 84, 0.6);
-  background: radial-gradient(circle at 32% 24%, #fff1f2 0%, #ffe4e6 75%, #fecdd3 100%);
-  color: #be123c;
+  background: #e60012;
   box-shadow:
-    0 0 0 9px rgba(255, 69, 84, 0.12),
-    0 18px 34px -8px rgba(255, 69, 84, 0.28),
-    inset 0 2px 4px rgba(255, 255, 255, 0.85);
+    0 0 0 8px rgba(230, 0, 18, 0.12),
+    0 14px 28px -6px rgba(230, 0, 18, 0.38);
 }
 
 .orb-core {
@@ -582,7 +569,7 @@ body.is-boosting .power-orb:hover:not(:disabled) {
 }
 
 .orb-icon {
-  color: var(--accent-bright);
+  color: #ffffff;
   transition: color 280ms ease, transform 240ms var(--ease-spring);
 }
 
