@@ -73,19 +73,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var proxyToggleBtn: Button
 
     private object Palette {
-        const val BG = "#080A0F"
-        const val SURFACE = "#111520"
-        const val SURFACE_2 = "#171D2C"
-        const val INPUT_BG = "#0B0F19"
-        const val BORDER = "#222A3A"
-        const val BORDER_ACTIVE = "#2563EB"
-        const val TEXT = "#F3F6FC"
-        const val TEXT_SEC = "#9BA8C0"
-        const val MUTED = "#6E7B94"
+        const val BG = "#F3F6FB"
+        const val SURFACE = "#FFFFFF"
+        const val SURFACE_2 = "#EEF2F8"
+        const val INPUT_BG = "#F8FAFC"
+        const val BORDER = "#E2E8F0"
+        const val BORDER_ACTIVE = "#00B4D8"
+        const val TEXT = "#0F172A"
+        const val TEXT_SEC = "#475569"
+        const val MUTED = "#94A3B8"
         const val ACCENT = "#00B4D8"
-        const val PRIMARY = "#2563EB"
+        const val PRIMARY = "#0088CC"
         const val GREEN = "#10B981"
-        const val CORAL = "#EF4444"
+        const val CORAL = "#FF4554"
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -601,7 +601,7 @@ class MainActivity : AppCompatActivity() {
         val phoneIp = getLocalWifiIPv4() ?: "未连接 Wi-Fi"
         val running = ProxyService.isRunning
         proxyBadgeText.text = if (running) "运行中" else "未启动"
-        proxyBadgeText.setTextColor(Color.parseColor(if (running) "#34D399" else Palette.TEXT_SEC))
+        proxyBadgeText.setTextColor(Color.parseColor(if (running) "#059669" else Palette.TEXT_SEC))
         proxyBadgeText.background = roundedSurface(
             if (running) "#102C24" else Palette.SURFACE_2,
             if (running) Palette.GREEN else Palette.BORDER,
