@@ -1,0 +1,330 @@
+package runner
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+const maxLogLines = 250
+
+// TrafficStats holds live upload/download speeds in bytes per second.
+type TrafficStats struct {
+	UpBps   int64 `json:"up_bps"`
+	DownBps int64 `json:"down_bps"`
+}
+
+// Runner manages the sing-box core child process and its Clash API.
+type Runner struct {
+	mu           sync.Mutex
+	singBoxPath  string
+	dataDir      string
+	clashAPIPort int
+	cmd          *exec.Cmd
+	running      bool
+	cancelWatch  context.CancelFunc
+	traffic      TrafficStats
+	logs         []string
+	httpClient   *http.Client
+}
+
+// NewRunner creates a Runner instance.
+func NewRunner(singBoxPath, dataDir string) *Runner {
+	return &Runner{
+		singBoxPath: singBoxPath,
+		dataDir:     dataDir,
+		httpClient:  &http.Client{Timeout: 6 * time.Second},
+	}
+}
+
+// Start writes the config file and launches sing-box.exe silently.
+func (r *Runner) Start(cfgJSON []byte, clashAPIPort int) error {
+	r.mu.Lock()
+	if r.running {
+		r.mu.Unlock()
+		if err := r.Stop(); err != nil {
+			return err
+		}
+		r.mu.Lock()
+	}
+
+	if r.singBoxPath == "" {
+		r.mu.Unlock()
+		return fmt.Errorf("未配置 sing-box 内核路径")
+	}
+	if err := os.MkdirAll(r.dataDir, 0o755); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	cfgPath := filepath.Join(r.dataDir, "runtime-config.json")
+	if err := os.WriteFile(cfgPath, cfgJSON, 0o600); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+
+	// Verify config before spawning so errors are clear.
+	checkCmd := exec.Command(r.singBoxPath, "check", "-c", cfgPath)
+	checkCmd.Dir = filepath.Dir(r.singBoxPath)
+	configureHiddenProc(checkCmd)
+	if out, err := checkCmd.CombinedOutput(); err != nil {
+		r.mu.Unlock()
+		return fmt.Errorf("配置校验失败: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+
+	cmd := exec.Command(r.singBoxPath, "run", "-c", cfgPath)
+	// Crucial on Windows so sing-box.exe loads wintun.dll from the same directory.
+	cmd.Dir = filepath.Dir(r.singBoxPath)
+	configureHiddenProc(cmd)
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		r.mu.Unlock()
+		return err
+	}
+
+	if err := cmd.Start(); err != nil {
+		r.mu.Unlock()
+		return fmt.Errorf("启动 sing-box 失败: %w", err)
+	}
+
+	watchCtx, cancelWatch := context.WithCancel(context.Background())
+	r.cmd = cmd
+	r.running = true
+	r.clashAPIPort = clashAPIPort
+	r.cancelWatch = cancelWatch
+	r.traffic = TrafficStats{}
+	r.appendLogLocked(fmt.Sprintf("[WinkVPN] sing-box 已启动 (PID=%d)", cmd.Process.Pid))
+	r.mu.Unlock()
+
+	go r.consumeLogs(stdout)
+	go r.consumeLogs(stderr)
+	go r.watchTraffic(watchCtx, clashAPIPort)
+	go r.waitProcess(cmd)
+
+	// Wait briefly to confirm it didn't crash immediately on bind/TUN creation.
+	time.Sleep(450 * time.Millisecond)
+	if !r.IsRunning() {
+		return fmt.Errorf("sing-box 启动后立即退出，请检查日志或确认是否拥有管理员权限:\n%s", r.LastErrorLine())
+	}
+	return nil
+}
+
+// Stop terminates the sing-box process cleanly.
+func (r *Runner) Stop() error {
+	r.mu.Lock()
+	if !r.running || r.cmd == nil {
+		r.running = false
+		r.mu.Unlock()
+		return nil
+	}
+	cmd := r.cmd
+	if r.cancelWatch != nil {
+		r.cancelWatch()
+	}
+	r.running = false
+	r.traffic = TrafficStats{}
+	r.appendLogLocked("[WinkVPN] 正在停止 sing-box...")
+	r.mu.Unlock()
+
+	if cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+	return nil
+}
+
+// IsRunning reports whether sing-box is currently running.
+func (r *Runner) IsRunning() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.running
+}
+
+// Traffic returns the latest measured upload/download speeds in bytes/sec.
+func (r *Runner) Traffic() TrafficStats {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.traffic
+}
+
+// Logs returns a copy of recent log lines.
+func (r *Runner) Logs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]string, len(r.logs))
+	copy(out, r.logs)
+	return out
+}
+
+// LastErrorLine returns the last non-empty log line for diagnostics.
+func (r *Runner) LastErrorLine() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := len(r.logs) - 1; i >= 0; i-- {
+		if strings.TrimSpace(r.logs[i]) != "" {
+			return r.logs[i]
+		}
+	}
+	return ""
+}
+
+// SwitchNode switches the active proxy node via Clash API without restarting TUN.
+func (r *Runner) SwitchNode(ctx context.Context, tag string) error {
+	r.mu.Lock()
+	running := r.running
+	port := r.clashAPIPort
+	r.mu.Unlock()
+	if !running || port <= 0 {
+		return fmt.Errorf("加速尚未启动")
+	}
+
+	payload, _ := json.Marshal(map[string]string{"name": tag})
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/proxies/proxy", port)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := r.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("切换节点失败 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	r.appendLog(fmt.Sprintf("[WinkVPN] 已切换节点: %s", tag))
+	return nil
+}
+
+// TestDelay measures HTTP latency to gstatic generate_204 through the given node tag via Clash API.
+func (r *Runner) TestDelay(ctx context.Context, tag string) (int, error) {
+	r.mu.Lock()
+	running := r.running
+	port := r.clashAPIPort
+	r.mu.Unlock()
+	if !running || port <= 0 {
+		return 0, fmt.Errorf("请先启动加速后再测速")
+	}
+
+	escaped := url.PathEscape(tag)
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/proxies/%s/delay?timeout=5000&url=%s",
+		port, escaped, url.QueryEscape("https://www.gstatic.com/generate_204"))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := r.httpClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return 0, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	var res struct {
+		Delay int `json:"delay"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return 0, err
+	}
+	return res.Delay, nil
+}
+
+func (r *Runner) consumeLogs(rc io.ReadCloser) {
+	defer rc.Close()
+	scanner := bufio.NewScanner(rc)
+	buf := make([]byte, 0, 16*1024)
+	scanner.Buffer(buf, 256*1024)
+	for scanner.Scan() {
+		r.appendLog(scanner.Text())
+	}
+}
+
+func (r *Runner) waitProcess(cmd *exec.Cmd) {
+	err := cmd.Wait()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cmd == cmd {
+		r.running = false
+		r.traffic = TrafficStats{}
+		if r.cancelWatch != nil {
+			r.cancelWatch()
+		}
+		if err != nil {
+			r.appendLogLocked(fmt.Sprintf("[WinkVPN] sing-box 进程已退出: %v", err))
+		} else {
+			r.appendLogLocked("[WinkVPN] sing-box 进程已正常退出")
+		}
+	}
+}
+
+func (r *Runner) watchTraffic(ctx context.Context, port int) {
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/traffic", port)
+	client := &http.Client{}
+	for ctx.Err() == nil {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(800 * time.Millisecond):
+				continue
+			}
+		}
+		dec := json.NewDecoder(resp.Body)
+		for ctx.Err() == nil {
+			var pkt struct {
+				Up   int64 `json:"up"`
+				Down int64 `json:"down"`
+			}
+			if err := dec.Decode(&pkt); err != nil {
+				break
+			}
+			r.mu.Lock()
+			r.traffic = TrafficStats{UpBps: pkt.Up, DownBps: pkt.Down}
+			r.mu.Unlock()
+		}
+		_ = resp.Body.Close()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(800 * time.Millisecond):
+		}
+	}
+}
+
+func (r *Runner) appendLog(line string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.appendLogLocked(line)
+}
+
+func (r *Runner) appendLogLocked(line string) {
+	if len(r.logs) >= maxLogLines {
+		copy(r.logs, r.logs[1:])
+		r.logs[len(r.logs)-1] = line
+		return
+	}
+	r.logs = append(r.logs, line)
+}

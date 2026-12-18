@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>WinkVPN · Switch 加速控制台</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="statusDot"></span>
+        <div>
+          <div class="brand-title">WinkVPN</div>
+          <div class="brand-sub" id="statusSub">检测状态中...</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button class="badge-btn hidden" id="elevateBtn" title="需要管理员权限才能创建虚拟网卡和网关转发">提权运行</button>
+        <span class="pill" id="modeBadge">仅 Switch</span>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="home">加速</button>
+      <button class="tab" data-tab="nodes">节点</button>
+      <button class="tab" data-tab="settings">设置</button>
+    </nav>
+
+    <!-- Tab 1: Home -->
+    <section class="panel active" id="tab-home">
+      <div class="card hero-card">
+        <div class="hero-top">
+          <div>
+            <div class="muted small">当前选用节点</div>
+            <div class="node-title" id="currentNode">未选择节点</div>
+          </div>
+          <span class="nat-badge" id="natBadge">NAT 未测</span>
+        </div>
+
+        <button class="primary-btn" id="boostBtn">开启 Switch 加速</button>
+
+        <div class="stats-row">
+          <div class="stat-box">
+            <span class="muted small">下载速率</span>
+            <strong id="downSpeed">0 B/s</strong>
+          </div>
+          <div class="stat-box">
+            <span class="muted small">上传速率</span>
+            <strong id="upSpeed">0 B/s</strong>
+          </div>
+          <div class="stat-box">
+            <span class="muted small">UDP 延迟</span>
+            <strong id="natRtt">--</strong>
+          </div>
+        </div>
+        <div class="hint-line" id="natDetail"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span>Switch 网络填写参数（只需填一次）</span>
+          <button class="text-btn" id="testNatBtn">测 NAT</button>
+        </div>
+        <div class="kv-grid">
+          <div class="kv"><span>IP 地址</span><strong id="nsIP">--</strong></div>
+          <div class="kv"><span>子网掩码</span><strong id="nsMask">--</strong></div>
+          <div class="kv"><span>网关</span><strong id="nsGateway">--</strong></div>
+          <div class="kv"><span>首选 DNS</span><strong id="nsDNS1">--</strong></div>
+          <div class="kv"><span>备用 DNS</span><strong>223.5.5.5</strong></div>
+        </div>
+        <p class="muted small note">提示：在 Switch「互联网设置」选当前 Wi-Fi/有线 → 更改设置 → IP 地址与 DNS 均改为「手动」并填入上方参数。</p>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span>手机免切屏遥控 / 远程唤醒</span>
+          <span class="muted small" id="pcMac">--</span>
+        </div>
+        <div class="remote-row">
+          <div class="qr-wrap" id="qrBox"></div>
+          <div class="remote-info">
+            <div class="muted small">同局域网手机扫码或访问：</div>
+            <div class="mono-box" id="remoteUrl">--</div>
+            <div class="muted small">配套 Android 端可直接用上方 IP 与 MAC 一键 WOL 唤醒台式机。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Nodes -->
+    <section class="panel" id="tab-nodes">
+      <div class="toolbar">
+        <div class="seg">
+          <button class="seg-btn active" data-filter="gaming">联机/全协议</button>
+          <button class="seg-btn" data-filter="all">全部节点</button>
+        </div>
+        <button class="secondary-btn" id="testAllBtn">批量测速</button>
+      </div>
+      <div class="node-list" id="nodeList">
+        <div class="empty">暂无节点，请先在「设置」中填入订阅链接并更新。</div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Settings -->
+    <section class="panel" id="tab-settings">
+      <div class="card">
+        <div class="card-header"><span>订阅配置</span><span class="muted small" id="subUpdated">--</span></div>
+        <label class="field-label" for="subUrlInput">Clash / sing-box 订阅链接</label>
+        <input class="input" id="subUrlInput" type="url" placeholder="https://..." />
+        <div class="btn-row">
+          <button class="secondary-btn full" id="saveSubBtn">保存并更新订阅</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><span>加速与系统行为</span></div>
+        <div class="setting-item">
+          <div>
+            <div>分流模式</div>
+            <div class="muted small">「仅 Switch」时电脑本身全部直连，不抢电脑网速</div>
+          </div>
+          <select class="select" id="modeSelect">
+            <option value="console_only">仅 Switch 加速</option>
+            <option value="global_rule">全局规则分流</option>
+          </select>
+        </div>
+        <div class="setting-item" id="autoStartRow">
+          <div>
+            <div>开机静默自启（托盘常驻）</div>
+            <div class="muted small">开机后台启动且不弹窗，避免和 Switch 抢显示器</div>
+          </div>
+          <input type="checkbox" id="autoStartToggle" class="switch" />
+        </div>
+      </div>
+
+      <div class="card" id="powerCard">
+        <div class="card-header"><span>台式机远程电源（手机遥控用）</span></div>
+        <div class="btn-row">
+          <button class="secondary-btn" id="sleepBtn">立即休眠</button>
+          <button class="danger-btn" id="shutdownBtn">60秒后关机</button>
+          <button class="secondary-btn" id="cancelShutdownBtn">取消关机</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span>内核运行日志</span>
+          <button class="text-btn" id="refreshLogsBtn">刷新</button>
+        </div>
+        <pre class="log-box" id="logBox">暂无日志</pre>
+      </div>
+    </section>
+
+    <div class="toast hidden" id="toast"></div>
+  </div>
+
+  <script src="/qr.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

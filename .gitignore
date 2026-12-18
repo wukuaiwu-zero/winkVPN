@@ -1,0 +1,11 @@
+.build-cache/
+dist/
+windows/internal/assets/*.gz
+android/app/src/main/jniLibs/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.exe
+config.json
+.DS_Store

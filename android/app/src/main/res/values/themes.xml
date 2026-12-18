@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.WinkVPN" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:statusBarColor">#0F172A</item>
+        <item name="android:navigationBarColor">#0F172A</item>
+        <item name="android:windowBackground">#0F172A</item>
+        <item name="colorPrimary">#2563EB</item>
+    </style>
+</resources>
