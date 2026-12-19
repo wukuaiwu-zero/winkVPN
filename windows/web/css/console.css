@@ -20,7 +20,7 @@ h2 {
   line-height: 1.32;
   margin: 6px 0;
   font-size: clamp(28px, 3.2vw, 39px);
-  letter-spacing: -0.8px;
+  letter-spacing: -0.015em;
 }
 #subtitle {
   font-size: 13px;

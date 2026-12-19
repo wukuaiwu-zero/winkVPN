@@ -33,6 +33,7 @@ dialog h3 {
   width: min(800px, 94vw);
 }
 pre {
+  font-family: Consolas, ui-monospace, 'Wink Han', monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 58dvh;

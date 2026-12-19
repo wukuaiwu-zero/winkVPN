@@ -1,3 +1,15 @@
+@font-face {
+  font-family: 'Wink Latin';
+  src: url('/fonts/wink-latin.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Wink Han';
+  src: url('/fonts/wink-han.woff2') format('woff2');
+  font-weight: 250 900;
+  font-display: swap;
+}
 * {
   box-sizing: border-box;
 }
@@ -11,12 +23,16 @@ body {
   background: var(--bg);
   color: var(--ink);
   font:
-    14px/1.5 'Segoe UI Variable',
+    450 14px/1.55 'Wink Latin',
+    'Wink Han',
+    'Segoe UI Variable',
     'Segoe UI',
     'PingFang SC',
+    'Microsoft YaHei UI',
     'Microsoft YaHei',
     sans-serif;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
 }
 h1,
 h2,
@@ -38,6 +54,7 @@ input,
 select {
   color: inherit;
   font: inherit;
+  letter-spacing: inherit;
 }
 button {
   cursor: pointer;
@@ -75,7 +92,7 @@ button:active:enabled {
 }
 small {
   font-size: 12px;
-  font-weight: 400;
+  font-weight: 450;
   color: var(--dim);
 }
 .wrap {

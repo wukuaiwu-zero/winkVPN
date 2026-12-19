@@ -125,7 +125,7 @@
   }
   .columns,
   .row {
-    grid-template-columns: minmax(0, 1.6fr) 1fr 1fr;
+    grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(78px, 1fr));
     padding: 0 5px;
     gap: 4px;
   }
