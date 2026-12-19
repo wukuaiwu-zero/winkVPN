@@ -38,6 +38,7 @@ internal class ProxyTabController(
     private var selectedProxyTag: String = ""
     private var subExpanded = true
 
+    private lateinit var proxyOrbital: QuantumOrbitalView
     private lateinit var proxyBadgePill: TextView
     private lateinit var proxyIpVal: TextView
     private lateinit var proxyPortVal: TextView
@@ -70,7 +71,7 @@ internal class ProxyTabController(
             text = "免电脑 · 手机本地代理"
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(P.CABIN_TEXT))
         }
         proxyBadgePill = TextView(ctx).apply {
             text = "未启动"
@@ -81,6 +82,17 @@ internal class ProxyTabController(
         deckTop.addView(deckTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         deckTop.addView(proxyBadgePill)
         deck.addView(deckTop)
+
+        // Quantum Orbital Dial (tappable to toggle proxy)
+        proxyOrbital = QuantumOrbitalView(ctx).apply {
+            onActionClick = { toggleLocalProxy() }
+        }
+        deck.addView(
+            proxyOrbital,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(146)).apply {
+                bottomMargin = ctx.dp(10)
+            }
+        )
 
         // Big legible 2-col Switch Proxy readout
         val specWell = LinearLayout(ctx).apply {
@@ -99,7 +111,7 @@ internal class ProxyTabController(
             text = "192.168.1.88"
             textSize = 20f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(P.CABIN_TEXT))
             setPadding(0, ctx.dp(4), 0, 0)
         }
         ipCol.addView(proxyIpVal)
@@ -117,7 +129,7 @@ internal class ProxyTabController(
             text = PROXY_PORT.toString()
             textSize = 20f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setTextColor(Color.parseColor(P.CYAN_BRIGHT))
+            setTextColor(Color.parseColor(if (P.IS_CABIN_DARK) P.CYAN_BRIGHT else P.CYAN))
             setPadding(0, ctx.dp(4), 0, 0)
         }
         portCol.addView(proxyPortVal)
@@ -128,12 +140,12 @@ internal class ProxyTabController(
             bottomMargin = ctx.dp(14)
         })
 
-        // Primary Cyan/Coral Action Button
-        proxyToggleBtn = ctx.makeSolidButton("开启手机代理", P.CYAN, "#09131B", 52) {
+        // Primary Action Pill Button
+        proxyToggleBtn = ctx.makeSolidButton("开启手机代理", P.CYAN, P.ON_CYAN, 48) {
             toggleLocalProxy()
         }
-        deck.addView(proxyToggleBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(52)).apply {
-            bottomMargin = ctx.dp(14)
+        deck.addView(proxyToggleBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(48)).apply {
+            bottomMargin = ctx.dp(12)
         })
 
         // Deck Footer
@@ -142,7 +154,7 @@ internal class ProxyTabController(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, ctx.dp(12), 0, 0)
         }
-        val divider = View(ctx).apply { setBackgroundColor(Color.parseColor("#14FFFFFF")) }
+        val divider = View(ctx).apply { setBackgroundColor(Color.parseColor(P.DIVIDER)) }
         deck.addView(divider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(1)))
         val hintText = TextView(ctx).apply {
             text = "适合 eShop、更新下载与《舞力全开》"
@@ -153,7 +165,7 @@ internal class ProxyTabController(
             text = "填写方法 →"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor(P.CYAN_BRIGHT))
+            setTextColor(Color.parseColor(if (P.IS_CABIN_DARK) P.CYAN_BRIGHT else P.CYAN))
             setPadding(ctx.dp(8), ctx.dp(2), 0, ctx.dp(2))
             setOnClickListener { showProxyGuideDialog() }
         }
@@ -197,9 +209,12 @@ internal class ProxyTabController(
         val pickerRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = ctx.rippleSurface(P.WELL, null, "#140F172A", 14f)
+            background = ctx.rippleSurface(P.WELL, if (P.IS_DARK) P.BORDER else null, P.RIPPLE, 14f)
             setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(14), ctx.dp(12))
-            setOnClickListener { showProxyNodePicker() }
+            setOnClickListener {
+                it.hapticTap()
+                showProxyNodePicker()
+            }
         }
         val pickerTextCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         proxyNodeNameText = TextView(ctx).apply {
@@ -234,7 +249,7 @@ internal class ProxyTabController(
             setPadding(0, ctx.dp(12), 0, 0)
         }
         subUrlInput = ctx.makeEditText("订阅链接（https://...）")
-        fetchBtn = ctx.makeSolidButton("拉取订阅节点", P.CABIN, "#FFFFFF", 44) { fetchSubscription() }
+        fetchBtn = ctx.makeSolidButton("拉取订阅节点", P.SOLID_BTN_BG, P.SOLID_BTN_TEXT, 44) { fetchSubscription() }
         proxySubBody.addView(subUrlInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = ctx.dp(10)
         })
@@ -259,17 +274,17 @@ internal class ProxyTabController(
         val running = ProxyService.isRunning
         if (running) {
             proxyBadgePill.text = "● 运行中"
-            proxyBadgePill.setTextColor(Color.parseColor("#34E0A1"))
-            proxyBadgePill.background = activity.roundedSurface("#2210D088", null, 999f, 0)
+            proxyBadgePill.setTextColor(Color.parseColor(P.NAT_GOOD))
+            proxyBadgePill.background = activity.roundedSurface(P.NAT_GOOD_BG, null, 999f, 0)
             proxyToggleBtn.text = "停止手机代理"
             proxyToggleBtn.setTextColor(Color.WHITE)
             proxyToggleBtn.background = activity.rippleSurface(P.CORAL, null, "#33FFFFFF", 16f)
         } else {
             proxyBadgePill.text = "未启动"
             proxyBadgePill.setTextColor(Color.parseColor(P.CABIN_MUTED))
-            proxyBadgePill.background = activity.roundedSurface("#14FFFFFF", null, 999f, 0)
+            proxyBadgePill.background = activity.roundedSurface(P.CABIN_CHIP_BG, null, 999f, 0)
             proxyToggleBtn.text = "开启手机代理"
-            proxyToggleBtn.setTextColor(Color.parseColor("#09131B"))
+            proxyToggleBtn.setTextColor(Color.parseColor(P.ON_CYAN))
             proxyToggleBtn.background = activity.rippleSurface(P.CYAN, null, "#33FFFFFF", 16f)
         }
 
@@ -282,6 +297,12 @@ internal class ProxyTabController(
             proxyNodeNameText.text = "尚未拉取节点"
             proxyNodeMetaText.text = "在下方填入订阅链接并拉取"
         }
+        proxyOrbital.setState(
+            isActive = running,
+            title = if (running) "代理运行中" else "代理待机",
+            metric = if (running) ":$PROXY_PORT" else "READY",
+            subtitle = if (cur != null) cur.type.uppercase() else "未选节点"
+        )
         applySubVisibility(false)
     }
 
@@ -355,6 +376,7 @@ internal class ProxyTabController(
 
     private fun toggleLocalProxy() {
         if (ProxyService.isRunning) {
+            proxyOrbital.triggerSurge()
             activity.startService(Intent(activity, ProxyService::class.java).apply { action = ProxyService.ACTION_STOP })
             activity.lifecycleScope.launch {
                 delay(350)
@@ -380,6 +402,7 @@ internal class ProxyTabController(
             putExtra(ProxyService.EXTRA_NODE_TAG, tag)
         }
         ContextCompat.startForegroundService(activity, intent)
+        proxyOrbital.triggerSurge()
         activity.lifecycleScope.launch {
             delay(500)
             refreshUI()

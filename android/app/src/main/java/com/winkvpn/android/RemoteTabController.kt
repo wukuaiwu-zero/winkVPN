@@ -220,11 +220,11 @@ internal class RemoteTabController(
 
         if (st.running) {
             views.remoteBoostBtn.text = "加速运行中 · 点击停止"
-            views.remoteBoostBtn.setTextColor(Color.WHITE)
-            views.remoteBoostBtn.background = activity.rippleSurface(P.MINT_SOLID, null, "#33FFFFFF", 16f)
+            views.remoteBoostBtn.setTextColor(Color.parseColor(P.BOOST_ON_TEXT))
+            views.remoteBoostBtn.background = activity.rippleSurface(P.BOOST_ON_BG, null, "#33FFFFFF", 16f)
         } else {
             views.remoteBoostBtn.text = "开启 Switch 加速"
-            views.remoteBoostBtn.setTextColor(Color.parseColor("#09131B"))
+            views.remoteBoostBtn.setTextColor(Color.parseColor(P.ON_CYAN))
             views.remoteBoostBtn.background = activity.rippleSurface(P.CYAN, null, "#33FFFFFF", 16f)
         }
 
@@ -233,25 +233,52 @@ internal class RemoteTabController(
             views.remoteNatVal.text = nat.natType
             views.remoteNatDetail.text = nat.detail.ifBlank { nat.label }
             val natColor = when (nat.natType) {
-                "NAT A", "NAT B" -> "#34E0A1"
-                "NAT C", "NAT D" -> "#FBBF24"
-                else -> "#FF6B78"
+                "NAT A", "NAT B" -> P.NAT_GOOD
+                "NAT C", "NAT D" -> P.NAT_WARN
+                else -> P.NAT_BAD
             }
             views.remoteNatVal.setTextColor(Color.parseColor(natColor))
         } else {
             views.remoteNatVal.text = "未检测"
-            views.remoteNatVal.setTextColor(Color.WHITE)
+            views.remoteNatVal.setTextColor(Color.parseColor(P.CABIN_TEXT))
             views.remoteNatDetail.text = if (st.running) "点击右上「测 NAT」" else "开启加速后可检测"
         }
 
         val selDelay = cur?.let { remoteDelays[it.tag] }
-        views.remoteLatencyVal.text = when {
+        val delayStr = when {
             selDelay != null && selDelay >= 0 -> "$selDelay ms"
             selDelay == -1 -> "超时"
             nat != null && nat.rttMs > 0 -> "${nat.rttMs} ms"
             else -> "-- ms"
         }
+        views.remoteLatencyVal.text = delayStr
         views.remoteDownVal.text = formatSpeed(st.downBps)
+
+        val orbMetric = if (st.running && st.startedAt > 0L) {
+            val totalSec = ((System.currentTimeMillis() - st.startedAt) / 1000L).coerceAtLeast(0L)
+            String.format("%02d:%02d:%02d", totalSec / 3600L, (totalSec % 3600L) / 60L, totalSec % 60L)
+        } else if (st.running) {
+            "ACTIVE"
+        } else {
+            "READY"
+        }
+        val natSummary = nat?.natType ?: if (st.running) "待测" else "未测"
+        views.remoteOrbital.setState(
+            isActive = st.running,
+            title = if (st.running) "已开启加速" else "网关待机",
+            metric = orbMetric,
+            subtitle = "$delayStr · $natSummary"
+        )
+
+        val totalKbps = (st.downBps + st.upBps) / 1024.0
+        val norm = if (!st.running) {
+            0.14f
+        } else if (totalKbps <= 0.0) {
+            0.24f
+        } else {
+            (kotlin.math.log10(totalKbps + 1.0) / kotlin.math.log10(4096.0)).toFloat().coerceIn(0.2f, 0.92f)
+        }
+        views.remoteWaveform.pushSample(norm, st.running)
 
         renderNodes()
     }
@@ -314,6 +341,7 @@ internal class RemoteTabController(
             res.onSuccess {
                 remoteStatus = it
                 renderState(it)
+                views.remoteOrbital.triggerSurge()
                 activity.toast(if (it.running) "已开启 Switch 加速" else "已停止加速")
             }.onFailure {
                 activity.toast(it.message ?: "操作失败")

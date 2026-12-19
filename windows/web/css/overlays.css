@@ -1,7 +1,7 @@
 /* ===== Native Modals ===== */
 .modal-dialog {
   width: min(92vw, 420px);
-  border: 0;
+  border: 1px solid var(--card-border);
   border-radius: var(--radius-xl);
   background: var(--surface);
   color: var(--text);
@@ -29,7 +29,7 @@
 }
 
 .modal-dialog::backdrop {
-  background: rgba(15, 18, 28, 0.48);
+  background: var(--backdrop-bg);
   backdrop-filter: blur(4px);
   opacity: 0;
   transition-property: opacity, display, overlay;
@@ -79,7 +79,7 @@
 }
 
 .icon-close:hover {
-  background: #E2DFD7;
+  background: var(--surface-active-hover);
   color: var(--text);
 }
 
@@ -110,8 +110,9 @@
 }
 
 .spec-item.highlight {
-  background: var(--cabin);
-  color: #FFFFFF;
+  background: var(--spec-hl-bg);
+  border: 1px solid var(--spec-hl-border);
+  color: var(--spec-hl-ink);
 }
 
 .spec-item.span-2 {
@@ -130,7 +131,7 @@
 }
 
 .spec-item.highlight .spec-label {
-  color: var(--cabin-muted);
+  color: var(--spec-hl-label);
 }
 
 .spec-val {
@@ -228,8 +229,8 @@
 }
 
 .copy-tile:hover {
-  border-color: var(--border-strong);
-  background: #E5E2DA;
+  border-color: var(--cyan);
+  background: var(--surface-active-hover);
 }
 
 .copy-tile-meta {
@@ -306,7 +307,8 @@
 }
 
 .confirm-ok-btn.neutral {
-  background: var(--cabin);
+  background: var(--solid-btn-bg);
+  color: var(--solid-btn-text);
 }
 
 /* ===== Toast Pill ===== */
@@ -325,10 +327,10 @@
   transform: translate(-50%, 12px);
   margin: 0;
   padding: 9px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--toast-border);
   border-radius: 999px;
-  background: var(--cabin);
-  color: #FFFFFF;
+  background: var(--toast-bg);
+  color: var(--toast-text);
   font-size: 12.5px;
   font-weight: 600;
   display: none;

@@ -27,6 +27,7 @@ type Controller struct {
 // StatusResponse is returned by /api/status and state-mutating endpoints.
 type StatusResponse struct {
 	Running     bool                `json:"running"`
+	StartedAt   int64               `json:"started_at,omitempty"`
 	SubURL      string              `json:"sub_url"`
 	SubFormat   string              `json:"sub_format,omitempty"`
 	LastUpdated string              `json:"last_updated,omitempty"`
@@ -68,6 +69,7 @@ func (c *Controller) Status() StatusResponse {
 
 	return StatusResponse{
 		Running:     c.runner.IsRunning(),
+		StartedAt:   c.runner.StartedAtUnix(),
 		SubURL:      st.SubURL,
 		SubFormat:   st.SubFormat,
 		LastUpdated: st.LastUpdated,

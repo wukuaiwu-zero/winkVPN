@@ -47,12 +47,14 @@ internal class RemoteTabViews {
     lateinit var remoteNodeName: TextView
     lateinit var remoteNodeProto: TextView
     lateinit var remoteModeBtn: Button
+    lateinit var remoteOrbital: QuantumOrbitalView
     lateinit var remoteBoostBtn: Button
     lateinit var remoteNatVal: TextView
     lateinit var remoteNatDetail: TextView
     lateinit var remoteNatBtn: Button
     lateinit var remoteLatencyVal: TextView
     lateinit var remoteDownVal: TextView
+    lateinit var remoteWaveform: PulseWaveformView
     lateinit var remoteFilterUdpBtn: Button
     lateinit var remoteFilterAllBtn: Button
     lateinit var remoteTestSpeedBtn: Button
@@ -117,7 +119,7 @@ internal class RemoteTabViews {
         remoteConfigCard.addView(pcMacInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = ctx.dp(12)
         })
-        val saveConnBtn = ctx.makeSolidButton("保存并连接台式机", P.CABIN, "#FFFFFF", 44, cb.onSaveConfig)
+        val saveConnBtn = ctx.makeSolidButton("保存并连接台式机", P.SOLID_BTN_BG, P.SOLID_BTN_TEXT, 44, cb.onSaveConfig)
         remoteConfigCard.addView(saveConnBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(44)))
         content.addView(remoteConfigCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = ctx.dp(12)
@@ -129,7 +131,7 @@ internal class RemoteTabViews {
             text = "台式机离线或休眠中"
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(P.CABIN_TEXT))
         })
         remoteOfflineHint = TextView(ctx).apply {
             text = "无需切换显示器信号源，一键唤醒后将自动连入控制台。"
@@ -139,8 +141,8 @@ internal class RemoteTabViews {
             setPadding(0, ctx.dp(6), 0, ctx.dp(18))
         }
         remoteOfflineDeck.addView(remoteOfflineHint)
-        remoteWakeBtn = ctx.makeSolidButton("一键唤醒台式机 (WOL)", P.CYAN, "#09131B", 50, cb.onWake)
-        remoteRetryBtn = ctx.makeSolidButton("立即重连", P.CABIN_WELL, "#FFFFFF", 44, cb.onRetry)
+        remoteWakeBtn = ctx.makeSolidButton("一键唤醒台式机 (WOL)", P.CYAN, P.ON_CYAN, 50, cb.onWake)
+        remoteRetryBtn = ctx.makeSolidButton("立即重连", P.CABIN_WELL, P.CABIN_TEXT, 44, cb.onRetry)
         remoteOfflineDeck.addView(remoteWakeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(50)).apply {
             bottomMargin = ctx.dp(10)
         })
@@ -171,15 +173,15 @@ internal class RemoteTabViews {
             text = "--"
             textSize = 10f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setTextColor(Color.parseColor("#E2E8F0"))
-            background = ctx.roundedSurface("#1FFFFFFF", null, 6f, 0)
+            setTextColor(Color.parseColor(P.CABIN_CHIP_TEXT))
+            background = ctx.roundedSurface(P.CABIN_CHIP_BG, null, 6f, 0)
             setPadding(ctx.dp(6), ctx.dp(2), ctx.dp(6), ctx.dp(2))
         }
         remoteNodeName = TextView(ctx).apply {
             text = "未选择节点"
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(P.CABIN_TEXT))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -194,14 +196,24 @@ internal class RemoteTabViews {
         gwNodeCol.addView(gwNodeLine)
         gwNodeCol.addView(remoteNodeProto)
 
-        remoteModeBtn = ctx.makePillBtn("仅 Switch", "#24FFFFFF", "#FFFFFF", cb.onToggleMode)
+        remoteModeBtn = ctx.makePillBtn("仅 Switch", P.CABIN_CHIP_BG, P.CABIN_TEXT, cb.onToggleMode)
         gwTop.addView(gwNodeCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = ctx.dp(8) })
         gwTop.addView(remoteModeBtn)
         gwDeck.addView(gwTop)
 
-        remoteBoostBtn = ctx.makeSolidButton("开启 Switch 加速", P.CYAN, "#09131B", 54, cb.onToggleBoost)
-        gwDeck.addView(remoteBoostBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(54)).apply {
-            bottomMargin = ctx.dp(14)
+        remoteOrbital = QuantumOrbitalView(ctx).apply {
+            onActionClick = cb.onToggleBoost
+        }
+        gwDeck.addView(
+            remoteOrbital,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(150)).apply {
+                bottomMargin = ctx.dp(8)
+            }
+        )
+
+        remoteBoostBtn = ctx.makeSolidButton("开启 Switch 加速", P.CYAN, P.ON_CYAN, 46, cb.onToggleBoost)
+        gwDeck.addView(remoteBoostBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(46)).apply {
+            bottomMargin = ctx.dp(12)
         })
 
         // Big-typography NAT + Telemetry row (No sparkline!)
@@ -223,7 +235,7 @@ internal class RemoteTabViews {
             textSize = 10.5f
             setTextColor(Color.parseColor(P.CABIN_MUTED))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        remoteNatBtn = ctx.makePillBtn("测 NAT", "#1FFFFFFF", "#FFFFFF", cb.onTestNat)
+        remoteNatBtn = ctx.makePillBtn("测 NAT", P.CABIN_CHIP_BG, P.CABIN_TEXT, cb.onTestNat)
         natTopLine.addView(remoteNatBtn)
         natWell.addView(natTopLine)
 
@@ -231,7 +243,7 @@ internal class RemoteTabViews {
             text = "未检测"
             textSize = 22f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(P.CABIN_TEXT))
             setPadding(0, ctx.dp(2), 0, 0)
         }
         remoteNatDetail = TextView(ctx).apply {
@@ -259,7 +271,7 @@ internal class RemoteTabViews {
             text = "-- ms"
             textSize = 14f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(P.CABIN_TEXT))
         }
         latWell.addView(remoteLatencyVal)
 
@@ -277,7 +289,7 @@ internal class RemoteTabViews {
             text = "0 B/s"
             textSize = 14f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setTextColor(Color.parseColor(P.CYAN_BRIGHT))
+            setTextColor(Color.parseColor(if (P.IS_CABIN_DARK) P.CYAN_BRIGHT else P.CYAN))
         }
         downWell.addView(remoteDownVal)
 
@@ -286,7 +298,15 @@ internal class RemoteTabViews {
 
         telRow.addView(natWell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.45f).apply { rightMargin = ctx.dp(8) })
         telRow.addView(statsCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        gwDeck.addView(telRow)
+        gwDeck.addView(telRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = ctx.dp(10)
+        })
+
+        // Smooth Bezier Pulse Waveform
+        remoteWaveform = PulseWaveformView(ctx).apply {
+            background = ctx.roundedSurface(P.CABIN_WELL, P.CABIN_BORDER, 12f, 1)
+        }
+        gwDeck.addView(remoteWaveform, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(46)))
 
         remoteOnlineWrap.addView(gwDeck, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = ctx.dp(14)
@@ -371,19 +391,22 @@ internal class RemoteTabViews {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = ctx.rippleSurface(
-                if (selected) P.CYAN_SOFT else "#F7F6F3",
+                if (selected) P.CYAN_SOFT else P.SURFACE_HOVER,
                 if (selected) P.CYAN else null,
-                "#140F172A",
+                P.RIPPLE,
                 14f
             )
             setPadding(ctx.dp(12), ctx.dp(11), ctx.dp(12), ctx.dp(11))
-            setOnClickListener { onSelect(node.tag) }
+            setOnClickListener {
+                it.hapticTap()
+                onSelect(node.tag)
+            }
         }
         val badge = TextView(ctx).apply {
             text = regionCode(node.region)
             textSize = 10f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setTextColor(if (selected) Color.WHITE else Color.parseColor(P.TEXT_SEC))
+            setTextColor(Color.parseColor(if (selected) P.ON_CYAN else P.TEXT_SEC))
             background = ctx.roundedSurface(if (selected) P.CYAN else P.WELL, null, 7f, 0)
             setPadding(ctx.dp(7), ctx.dp(3), ctx.dp(7), ctx.dp(3))
         }
@@ -420,7 +443,7 @@ internal class RemoteTabViews {
                         delayMs == null -> P.MUTED
                         delayMs < 0 -> P.CORAL_INK
                         delayMs < 80 -> P.MINT_INK
-                        delayMs < 160 -> "#B45309"
+                        delayMs < 160 -> P.WARN_INK
                         else -> P.CORAL_INK
                     }
                 )

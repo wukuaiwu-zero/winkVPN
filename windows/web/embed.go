@@ -2,5 +2,5 @@ package web
 
 import "embed"
 
-//go:embed index.html qr.js css js
+//go:embed index.html qr.js favicon.ico icon-192.png apple-touch-icon.png css js
 var Assets embed.FS

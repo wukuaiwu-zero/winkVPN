@@ -33,6 +33,7 @@ type Runner struct {
 	clashAPIPort int
 	cmd          *exec.Cmd
 	running      bool
+	startedAt    time.Time
 	cancelWatch  context.CancelFunc
 	traffic      TrafficStats
 	logs         []string
@@ -106,6 +107,7 @@ func (r *Runner) Start(cfgJSON []byte, clashAPIPort int) error {
 	watchCtx, cancelWatch := context.WithCancel(context.Background())
 	r.cmd = cmd
 	r.running = true
+	r.startedAt = time.Now()
 	r.clashAPIPort = clashAPIPort
 	r.cancelWatch = cancelWatch
 	r.traffic = TrafficStats{}
@@ -130,6 +132,7 @@ func (r *Runner) Stop() error {
 	r.mu.Lock()
 	if !r.running || r.cmd == nil {
 		r.running = false
+		r.startedAt = time.Time{}
 		r.mu.Unlock()
 		return nil
 	}
@@ -138,6 +141,7 @@ func (r *Runner) Stop() error {
 		r.cancelWatch()
 	}
 	r.running = false
+	r.startedAt = time.Time{}
 	r.traffic = TrafficStats{}
 	r.appendLogLocked("[WinkVPN] 正在停止 sing-box...")
 	r.mu.Unlock()
@@ -153,6 +157,16 @@ func (r *Runner) IsRunning() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.running
+}
+
+// StartedAtUnix returns the current boost session start time in Unix milliseconds, or 0 if idle.
+func (r *Runner) StartedAtUnix() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.running || r.startedAt.IsZero() {
+		return 0
+	}
+	return r.startedAt.UnixMilli()
 }
 
 // Traffic returns the latest measured upload/download speeds in bytes/sec.
@@ -263,6 +277,7 @@ func (r *Runner) waitProcess(cmd *exec.Cmd) {
 	defer r.mu.Unlock()
 	if r.cmd == cmd {
 		r.running = false
+		r.startedAt = time.Time{}
 		r.traffic = TrafficStats{}
 		if r.cancelWatch != nil {
 			r.cancelWatch()

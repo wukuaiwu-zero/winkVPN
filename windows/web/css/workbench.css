@@ -2,7 +2,7 @@
 .node-workbench {
   background: var(--surface);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(22, 25, 34, 0.06);
+  border: 1px solid var(--card-border);
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
@@ -41,8 +41,8 @@
   bottom: 3px;
   left: 3px;
   border-radius: 999px;
-  background: var(--surface);
-  box-shadow: 0 2px 5px rgba(22, 25, 34, 0.08);
+  background: var(--glider-bg);
+  box-shadow: var(--glider-shadow);
   transition: transform 240ms var(--ease-out), width 240ms var(--ease-out);
   pointer-events: none;
 }
@@ -90,8 +90,8 @@
 }
 
 .action-pill:hover:not(:disabled) {
-  background: #E2DFD7;
-  border-color: var(--border-strong);
+  background: var(--surface-active-hover);
+  border-color: var(--cyan);
 }
 
 .action-pill:active:not(:disabled) {
@@ -131,6 +131,12 @@
 
 .node-row:hover {
   background: var(--surface-well);
+  border-color: var(--node-hover-border);
+}
+
+html[data-theme="silver"] .node-row:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px -6px rgba(15, 23, 42, 0.14);
 }
 
 .node-row:active {
@@ -139,7 +145,8 @@
 
 .node-row.selected {
   background: var(--cyan-soft);
-  border-color: var(--cyan);
+  border-color: var(--node-selected-border);
+  box-shadow: var(--node-selected-glow);
 }
 
 .node-row-left {
@@ -152,7 +159,7 @@
 
 .node-row.selected .region-badge {
   background: var(--cyan);
-  color: #FFFFFF;
+  color: var(--on-cyan);
 }
 
 .node-row-text {
@@ -201,7 +208,7 @@
 }
 
 .latency-pill.good { color: var(--mint-ink); }
-.latency-pill.warn { color: #B45309; }
+.latency-pill.warn { color: var(--warn-ink); }
 .latency-pill.bad { color: var(--coral-ink); }
 
 .signal-bars {
@@ -214,7 +221,7 @@
 .signal-bars i {
   width: 3px;
   border-radius: 2px;
-  background: #D5D9E2;
+  background: var(--signal-bar-off);
   display: block;
 }
 .signal-bars i:nth-child(1) { height: 4px; }
@@ -231,7 +238,7 @@
   height: 20px;
   border-radius: 50%;
   background: var(--cyan);
-  color: #FFFFFF;
+  color: var(--on-cyan);
   display: grid;
   place-items: center;
   flex-shrink: 0;

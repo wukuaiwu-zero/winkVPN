@@ -38,6 +38,22 @@ $("macIco").innerHTML = ICON_COPY;
 $("lanUrlBtn").onclick = () => copyText($("lanUrlText").textContent, $("lanUrlIco"));
 $("macCopyBtn").onclick = () => copyText($("macText").textContent, $("macIco"));
 
+// --- Theme Switcher ---
+$("themeToggleBtn").onclick = () => {
+  const next = toggleTheme();
+  syncAllGliders(true);
+  showToast(`已切换至 ${THEME_LABELS[next]} 主题`, "success");
+};
+
+document.querySelectorAll("[data-theme-choice]").forEach((card) => {
+  card.addEventListener("click", () => {
+    const choice = card.dataset.themeChoice;
+    applyTheme(choice, true);
+    syncAllGliders(true);
+    showToast(`已切换至 ${THEME_LABELS[state.theme]} 主题`, "success");
+  });
+});
+
 $("boostBtn").onclick = async () => {
   const btn = $("boostBtn");
   btn.disabled = true;
@@ -45,6 +61,7 @@ $("boostBtn").onclick = async () => {
     const running = Boolean(state.status?.running);
     const next = await api(running ? "/api/boost/stop" : "/api/boost/start", { method: "POST" });
     renderStatus(next);
+    if (typeof triggerQuantumSurge === "function") triggerQuantumSurge();
     showToast(running ? "已停止 Switch 加速" : "Switch 透明网关已开启", "success");
   } catch (e) {
     showToast(e.message, "error");
@@ -223,6 +240,7 @@ if (typeof ResizeObserver === "function") {
   document.querySelectorAll("[data-tab-bar], [data-filter-bar]").forEach((el) => ro.observe(el));
 }
 
+applyTheme(resolveInitialTheme(), false);
 applyEnvironmentChrome();
 syncAllGliders(true);
 requestAnimationFrame(() => syncAllGliders(true));

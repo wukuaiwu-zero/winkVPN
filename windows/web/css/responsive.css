@@ -62,47 +62,48 @@
   }
 
   .cabin-body {
-    padding: 16px 15px 14px;
-    gap: 12px;
+    padding: 14px 14px 12px;
+    gap: 10px;
   }
 
   .cabin-top {
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px;
   }
 
   .cur-node {
     flex: 1 1 180px;
   }
 
-  .ignition-btn {
-    min-height: 64px;
-    padding: 11px 13px;
-    gap: 10px;
+  .orbital-dial {
+    width: 136px;
+    height: 136px;
   }
 
-  .ignition-text strong {
-    font-size: 15px;
+  .orbital-core {
+    width: 88px;
+    height: 88px;
   }
 
-  .nat-deck {
-    padding: 13px 13px;
+  .orbital-boost-btn {
+    width: 100%;
+    max-width: 260px;
   }
 
-  .nat-value {
-    font-size: 24px;
+  .telemetry-card {
+    padding: 10px 11px 9px;
   }
 
-  .metrics-row {
-    gap: 7px;
+  .tel-metrics {
+    gap: 5px;
   }
 
-  .metric-cell {
-    padding: 10px 9px;
+  .tel-val {
+    font-size: 13.5px;
   }
 
-  .metric-val {
-    font-size: 16px;
+  .theme-picker {
+    grid-template-columns: repeat(2, 1fr);
   }
 
   .wb-head {

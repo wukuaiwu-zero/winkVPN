@@ -1,9 +1,33 @@
 <resources>
-    <style name="Theme.WinkVPN" parent="Theme.Material3.Light.NoActionBar">
+    <style name="Theme.WinkVPN" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:statusBarColor">#0B0D13</item>
+        <item name="android:navigationBarColor">#0B0D13</item>
+        <item name="android:windowBackground">#0B0D13</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="colorPrimary">#00D2FF</item>
+    </style>
+
+    <style name="Theme.WinkVPN.Silver" parent="Theme.Material3.Light.NoActionBar">
+        <item name="android:statusBarColor">#F4F6FA</item>
+        <item name="android:navigationBarColor">#F4F6FA</item>
+        <item name="android:windowBackground">#F4F6FA</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="colorPrimary">#0066FF</item>
+    </style>
+
+    <style name="Theme.WinkVPN.Switch" parent="Theme.Material3.Light.NoActionBar">
         <item name="android:statusBarColor">#F2F1EE</item>
         <item name="android:navigationBarColor">#F2F1EE</item>
         <item name="android:windowBackground">#F2F1EE</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="colorPrimary">#00B8E6</item>
+    </style>
+
+    <style name="Theme.WinkVPN.Kirby" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:statusBarColor">#161224</item>
+        <item name="android:navigationBarColor">#161224</item>
+        <item name="android:windowBackground">#161224</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="colorPrimary">#FFB7D5</item>
     </style>
 </resources>

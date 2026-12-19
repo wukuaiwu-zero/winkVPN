@@ -1,4 +1,14 @@
 // --- Renderers ---
+function setMetricText(el, val) {
+  if (!el) return;
+  const next = String(val);
+  if (el.textContent === next) return;
+  el.textContent = next;
+  el.classList.remove("metric-roll");
+  void el.offsetWidth;
+  el.classList.add("metric-roll");
+}
+
 function renderStatus(st) {
   if (!st) return;
   state.status = st;
@@ -40,17 +50,20 @@ function renderStatus(st) {
     $("curNodeProto").textContent = "请在右侧列表中选择游戏节点";
   }
 
-  // Primary ignition bar
+  // Primary orbital boost button
   const boostBtn = $("boostBtn");
   boostBtn.setAttribute("aria-pressed", running ? "true" : "false");
   if (running) {
-    $("boostTitle").textContent = "Switch 加速运行中";
-    $("boostSub").textContent = mode === "console_only" ? "已接管主机流量 · 电脑保持直连" : "全局规则分流运行中";
+    $("boostTitle").textContent = "停止 Switch 加速";
     $("boostPill").textContent = "停止";
+    $("orbitalState").textContent = "已开启加速";
   } else {
     $("boostTitle").textContent = "开启 Switch 加速";
-    $("boostSub").textContent = mode === "console_only" ? "启动透明网关 · 默认仅加速主机" : "启动透明网关 · 全局规则分流";
     $("boostPill").textContent = "启动";
+    $("orbitalState").textContent = "网关待机";
+  }
+  if (typeof syncBoostTimer === "function") {
+    syncBoostTimer(running, st.started_at || 0);
   }
 
   // NAT instrument deck
@@ -81,27 +94,43 @@ function renderStatus(st) {
   // 3-Column Tabular Telemetry Strip
   const curDelay = curNode ? state.delays[curNode.tag] : null;
   const natRtt = st.nat?.rtt_ms;
+  let effectiveDelay = null;
   if (curDelay != null && curDelay >= 0) {
-    $("metricLatency").textContent = String(curDelay);
+    effectiveDelay = curDelay;
+    setMetricText($("metricLatency"), curDelay);
     $("metricLatencyUnit").textContent = "ms";
   } else if (curDelay === -1) {
-    $("metricLatency").textContent = "超时";
+    setMetricText($("metricLatency"), "超时");
     $("metricLatencyUnit").textContent = "";
   } else if (running && natRtt) {
-    $("metricLatency").textContent = String(natRtt);
+    effectiveDelay = natRtt;
+    setMetricText($("metricLatency"), natRtt);
     $("metricLatencyUnit").textContent = "ms";
   } else {
-    $("metricLatency").textContent = "--";
+    setMetricText($("metricLatency"), "--");
     $("metricLatencyUnit").textContent = "ms";
   }
 
-  const down = splitSpeed(st.traffic?.down_bps || 0);
-  $("metricDown").textContent = down.val;
+  const orbSub = $("orbitalSub");
+  if (orbSub) {
+    const dPart = effectiveDelay != null ? `${effectiveDelay}ms` : "-- ms";
+    const nPart = st.nat?.nat_type ? st.nat.nat_type : (running ? "待测 NAT" : "未测");
+    orbSub.textContent = `${dPart} · ${nPart}`;
+  }
+
+  const downBps = st.traffic?.down_bps || 0;
+  const upBps = st.traffic?.up_bps || 0;
+  const down = splitSpeed(downBps);
+  setMetricText($("metricDown"), down.val);
   $("metricDownUnit").textContent = down.unit;
 
-  const up = splitSpeed(st.traffic?.up_bps || 0);
-  $("metricUp").textContent = up.val;
+  const up = splitSpeed(upBps);
+  setMetricText($("metricUp"), up.val);
   $("metricUpUnit").textContent = up.unit;
+
+  if (typeof pushTelemetrySample === "function") {
+    pushTelemetrySample(downBps, upBps, effectiveDelay, running);
+  }
 
   // Gateway & Switch Manual Setup Modal fields
   const pcIp = st.net?.pc_ip || "--";

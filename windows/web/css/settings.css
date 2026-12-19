@@ -11,16 +11,16 @@
 .settings-col {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   min-height: 0;
 }
 
 .card {
   background: var(--surface);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(22, 25, 34, 0.06);
+  border: 1px solid var(--card-border);
   box-shadow: var(--shadow-card);
-  padding: 18px 20px;
+  padding: 13px 16px;
 }
 
 .card-head {
@@ -28,7 +28,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 
 .card-head h2 {
@@ -87,21 +87,21 @@
 }
 
 .solid-btn {
-  margin-top: 12px;
+  margin-top: 10px;
   width: 100%;
   border: 0;
   border-radius: var(--radius-sm);
-  padding: 11px 16px;
-  background: var(--cabin);
-  color: #FFFFFF;
-  font-size: 13.5px;
+  padding: 10px 16px;
+  background: var(--solid-btn-bg);
+  color: var(--solid-btn-text);
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
-  transition: transform 140ms var(--ease-out), background-color 180ms ease;
+  transition: transform 140ms var(--ease-out), background 180ms ease, filter 180ms ease;
 }
 
 .solid-btn:hover:not(:disabled) {
-  background: #222736;
+  background: var(--solid-btn-hover);
 }
 
 .solid-btn:active:not(:disabled) {
@@ -118,7 +118,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 0;
+  padding: 7px 0;
 }
 
 .setting-row + .setting-row {
@@ -164,9 +164,95 @@
 }
 
 .seg-mini-btn.active {
-  background: var(--surface);
+  background: var(--glider-bg);
   color: var(--text);
-  box-shadow: 0 1px 4px rgba(22, 25, 34, 0.08);
+  box-shadow: var(--glider-shadow);
+}
+
+/* Theme selector cards */
+.theme-block {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.theme-block-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.theme-block-label strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.theme-block-label small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.theme-picker {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.theme-card {
+  border: 1.5px solid var(--border);
+  background: var(--surface-well);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 6px 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease, transform 140ms var(--ease-out);
+}
+
+.theme-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.theme-card:active {
+  transform: scale(0.98);
+}
+
+.theme-card.active {
+  border-color: var(--cyan);
+  background: var(--cyan-soft);
+  box-shadow: var(--node-selected-glow);
+}
+
+.theme-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.theme-dots i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: block;
+  box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.25);
+}
+
+.theme-card strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.theme-card small {
+  font-size: 10.5px;
+  color: var(--muted);
+  line-height: 1.2;
 }
 
 /* Switch toggle */
@@ -188,7 +274,7 @@
   width: 44px;
   height: 26px;
   border-radius: 999px;
-  background: #D5D2CA;
+  background: var(--switch-track-off);
   padding: 3px;
   display: flex;
   align-items: center;
@@ -236,7 +322,7 @@
 }
 
 .power-btn:hover {
-  background: #E2DFD7;
+  background: var(--surface-active-hover);
 }
 
 .power-btn:active {
@@ -245,12 +331,12 @@
 
 .power-btn.danger {
   background: var(--coral-soft);
-  border-color: #FECDD3;
+  border-color: var(--danger-border);
   color: var(--coral-ink);
 }
 
 .power-btn.danger:hover {
-  background: #FFE1E4;
+  background: var(--danger-hover);
 }
 
 /* Log card */
@@ -286,7 +372,7 @@
 }
 
 .ghost-btn:hover {
-  background: #E2DFD7;
+  background: var(--surface-active-hover);
   color: var(--text);
 }
 
@@ -296,8 +382,8 @@
   min-height: 180px;
   overflow: auto;
   border-radius: var(--radius-md);
-  background: var(--cabin);
-  color: #CBD5E1;
+  background: var(--log-bg);
+  color: var(--log-text);
   font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.6;

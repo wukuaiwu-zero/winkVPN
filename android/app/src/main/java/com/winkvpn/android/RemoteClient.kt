@@ -26,6 +26,7 @@ data class RemoteNAT(
 
 data class RemoteStatus(
     val running: Boolean,
+    val startedAt: Long = 0L,
     val selectedTag: String,
     val mode: String,
     val nodes: List<RemoteNode>,
@@ -163,6 +164,7 @@ object RemoteClient {
 
         return RemoteStatus(
             running = root.optBoolean("running", false),
+            startedAt = root.optLong("started_at", 0L),
             selectedTag = root.optString("selected_tag"),
             mode = root.optString("mode", "console_only"),
             nodes = nodes,

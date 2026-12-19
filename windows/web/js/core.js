@@ -5,13 +5,72 @@ const isLanRemote =
   !["127.0.0.1", "localhost", "::1"].includes(location.hostname) ||
   new URLSearchParams(location.search).get("remote") === "1";
 
+const THEME_STORAGE_KEY = "winkvpn_theme";
+const THEMES = ["quantum", "silver", "switch", "kirby"];
+const THEME_LABELS = {
+  quantum: "量子星轨",
+  silver: "银白极昼",
+  switch: "Switch OLED",
+  kirby: "星之卡比",
+};
+
 const state = {
   status: null,
   filter: "gaming",
   delays: {}, // tag -> number (ms) or -1
   lastQRUrl: "",
   lastNodeKey: "",
+  theme: "quantum",
+  boostStartedAt: 0,
+  samples: [],
 };
+
+function resolveInitialTheme() {
+  try {
+    const q = new URLSearchParams(location.search).get("theme");
+    if (THEMES.includes(q)) return q;
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (THEMES.includes(saved)) return saved;
+  } catch {
+    /* ignore storage errors */
+  }
+  return "quantum";
+}
+
+function applyTheme(theme, persist = false) {
+  const next = THEMES.includes(theme) ? theme : "quantum";
+  state.theme = next;
+  document.documentElement.dataset.theme = next;
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      /* ignore */
+    }
+  }
+  const after = THEMES[(THEMES.indexOf(next) + 1) % THEMES.length];
+  const labelEl = document.getElementById("themeToggleLabel");
+  const btnEl = document.getElementById("themeToggleBtn");
+  if (labelEl) {
+    labelEl.textContent = THEME_LABELS[next];
+  }
+  if (btnEl) {
+    btnEl.title = `当前：${THEME_LABELS[next]}（点击切换至 ${THEME_LABELS[after]}）`;
+    btnEl.setAttribute("aria-label", btnEl.title);
+  }
+  document.querySelectorAll("[data-theme-choice]").forEach((card) => {
+    const active = card.dataset.themeChoice === next;
+    card.classList.toggle("active", active);
+    card.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+
+function toggleTheme() {
+  const idx = THEMES.indexOf(state.theme);
+  const next = THEMES[(idx + 1) % THEMES.length];
+  applyTheme(next, true);
+  return next;
+}
 
 const $ = (id) => document.getElementById(id);
 

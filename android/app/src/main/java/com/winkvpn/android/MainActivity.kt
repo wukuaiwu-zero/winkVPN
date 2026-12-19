@@ -36,11 +36,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ThemeStore.init(prefs)
+        setTheme(
+            when (ThemeStore.currentTheme) {
+                AppTheme.QUANTUM -> R.style.Theme_WinkVPN
+                AppTheme.SILVER -> R.style.Theme_WinkVPN_Silver
+                AppTheme.SWITCH -> R.style.Theme_WinkVPN_Switch
+                AppTheme.KIRBY -> R.style.Theme_WinkVPN_Kirby
+            }
+        )
         super.onCreate(savedInstanceState)
 
+        window.statusBarColor = Color.parseColor(P.BG)
+        window.navigationBarColor = Color.parseColor(P.BG)
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
+            isAppearanceLightStatusBars = !P.IS_DARK
+            isAppearanceLightNavigationBars = !P.IS_DARK
         }
 
         rootLayout = LinearLayout(this).apply {
@@ -69,17 +80,24 @@ class MainActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor(P.TEXT))
         }
-        val companionBadge = TextView(this).apply {
-            text = "Switch 伴侣"
+        val themeSwitchBtn = TextView(this).apply {
+            text = ThemeStore.currentTheme.chipText
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor(P.TEXT_SEC))
-            background = roundedSurface(P.WELL, null, 999f, 0)
-            setPadding(dp(11), dp(5), dp(11), dp(5))
+            val isSilver = ThemeStore.currentTheme == AppTheme.SILVER
+            setTextColor(Color.parseColor(if (P.IS_DARK || isSilver) P.CYAN_INK else P.TEXT_SEC))
+            background = rippleSurface(if (isSilver) P.SURFACE else P.WELL, P.BORDER, P.RIPPLE, 999f)
+            setPadding(dp(11), dp(6), dp(11), dp(6))
+            setOnClickListener {
+                it.hapticTap()
+                val next = ThemeStore.toggle(prefs)
+                toast("已切换至 ${next.label} 主题")
+                recreate()
+            }
         }
         header.addView(logoWrap, LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(10) })
         header.addView(brandTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(companionBadge)
+        header.addView(themeSwitchBtn)
         rootLayout.addView(header)
 
         // 2-Tab Segmented Switcher (Proxy first, remembered across launches)
