@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="/css/settings.css">
   <link rel="stylesheet" href="/css/overlays.css">
   <link rel="stylesheet" href="/css/responsive.css">
+  <link rel="stylesheet" href="/css/dashboard.css">
   <script src="/js/core.js"></script>
   <script defer src="/qr.js"></script>
   <script defer src="/js/visuals.js"></script>
@@ -40,6 +41,7 @@
     <button class="diagnose" data-open="diagnosis"><i data-icon="pulse"></i>连接诊断</button>
   </nav>
   <div id="notice" role="status" hidden></div>
+  <div class="dashboard">
   <section class="hero">
     <svg class="art" viewBox="0 0 440 252" fill="none" aria-hidden="true">
           <defs>
@@ -133,25 +135,33 @@
         </svg>
     <div class="copy">
       <div id="device">Nintendo Switch 2</div>
-      <h2 id="headline">正在连接</h2>
+      <h2 id="headline" aria-live="polite">正在连接</h2>
       <p id="subtitle"></p>
       <button id="boost" disabled><i data-icon="power"></i><span>开启加速</span></button>
     </div>
   </section>
+  <section class="setup">
+    <div class="setup-title"><h3>Switch 配网</h3><button data-open="guide">教程 <i data-icon="arrow"></i></button></div>
+    <dl id="quickNetwork"></dl>
+    <p id="nextStep"></p>
+  </section>
+  </div>
   <section class="panel">
     <div class="tools">
-      <h3>节点线路</h3><small id="count"></small>
-      <label class="search"><i data-icon="search"></i><input type="search" id="search" placeholder="搜索节点" aria-label="搜索节点或协议"></label>
-      <button id="batch"><i data-icon="refresh"></i><span>批量测延迟</span></button>
+      <h3 id="listTitle">常用线路</h3><small id="count"></small>
+      <button id="expand" aria-expanded="false" aria-controls="nodes">更多线路</button>
+      <label class="search" hidden><i data-icon="search"></i><input type="search" id="search" placeholder="地区或协议" aria-label="搜索线路或协议"></label>
+      <button id="batch" hidden><i data-icon="refresh"></i><span>批量测延迟</span></button>
     </div>
     <div class="columns">
-      <button data-sort="default">节点名称</button><span>协议</span>
+      <button data-sort="default">线路名称</button><span>协议</span>
       <button data-sort="quality"></button><button data-sort="delay"></button>
+      <span class="useLabel">用途</span><span class="chooseLabel">选择线路</span>
     </div>
     <div id="nodes"></div>
     <div id="empty" hidden></div>
   </section>
-  <footer><span id="hint"></span><button data-open="guide">查看配网教程 <i data-icon="arrow"></i></button></footer>
+  <footer><span id="hint"></span><button data-open="settings">管理订阅 <i data-icon="arrow"></i></button></footer>
 </main>
 <dialog id="guide">
   <h3>Switch 2 配网教程</h3>
@@ -172,7 +182,7 @@
   <p>主题保存在当前浏览器，电脑和手机可以分别设置。</p>
 </dialog>
 <dialog id="settings">
-  <h3>设置 <small>v1.3.0</small></h3>
+  <h3>设置 <small>v1.4.0</small></h3>
   <div class="local">
     <h4>订阅</h4><p id="source"></p>
     <form id="subscription">

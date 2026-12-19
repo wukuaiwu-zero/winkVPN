@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"testing"
 
 	"winkvpn/core/sub"
@@ -176,6 +178,9 @@ func TestBuildProxyConfig(t *testing.T) {
 
 func TestSingBoxCheckSchema(t *testing.T) {
 	sbPath := filepath.Join("..", "..", ".build-cache", "sing-box")
+	if runtime.GOOS == "windows" {
+		sbPath += ".exe"
+	}
 	if _, err := os.Stat(sbPath); err != nil {
 		t.Skip("sing-box binary not in .build-cache, skipping schema check")
 	}
@@ -204,6 +209,8 @@ func TestSingBoxCheckSchema(t *testing.T) {
 	}
 
 	gwNoDNS, err := BuildGatewayConfig(GatewayOptions{
+		LANIP:        "192.168.1.10",
+		LANInterface: "以太网",
 		ConsoleIP:    "192.168.1.210",
 		Nodes:        sampleNodes(),
 		SelectedTag:  "🇯🇵 日本5",
@@ -242,8 +249,41 @@ func TestSingBoxCheckSchema(t *testing.T) {
 	}
 }
 
+func TestConsoleDNSIsolation(t *testing.T) {
+	nodes := sampleNodes()
+	opts := GatewayOptions{Nodes: nodes, ConsoleIP: "192.168.1.210", EnableTUN: true,
+		LANIP: "192.168.1.148", LANInterface: "Ethernet"}
+	data, err := BuildGatewayConfig(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Inbounds []struct {
+			Excluded []string `json:"route_exclude_address"`
+		}
+		Outbounds []map[string]any
+		DNS       struct{ Servers []map[string]any }
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	routes := cfg.Inbounds[0].Excluded
+	if !slices.Contains(routes, "223.5.5.5/32") || !slices.Contains(routes, "119.29.29.29/32") ||
+		slices.Contains(routes, SwitchFallbackDNS+"/32") {
+		t.Fatalf("incorrect DNS routes: %v", routes)
+	}
+	for _, ob := range append(cfg.Outbounds[1:], cfg.DNS.Servers[1]) {
+		if ob["inet4_bind_address"] != opts.LANIP {
+			t.Fatalf("missing LAN source for %v", ob["tag"])
+		}
+	}
+	if nodes[0].Outbound["inet4_bind_address"] != nil {
+		t.Fatal("mutated stored node")
+	}
+}
+
 func TestConsoleScope(t *testing.T) {
-	opts := GatewayOptions{Nodes: sampleNodes(), EnableTUN: true, Mode: ModeConsoleOnly}
+	opts := GatewayOptions{Nodes: sampleNodes(), EnableTUN: true, Mode: ModeConsoleOnly, LANInterface: "以太网"}
 	if _, err := BuildGatewayConfig(opts); err == nil {
 		t.Fatal("missing console IP accepted")
 	}
@@ -254,8 +294,13 @@ func TestConsoleScope(t *testing.T) {
 	}
 	var cfg struct {
 		Route struct {
-			Rules []struct {
+			Interface string `json:"default_interface"`
+			Auto      bool   `json:"auto_detect_interface"`
+			Rules     []struct {
 				Outbound string
+				Inbound  string
+				Action   string
+				Port     int
 				Rules    []struct {
 					Inbound string
 					CIDR    []string `json:"source_ip_cidr"`
@@ -263,12 +308,21 @@ func TestConsoleScope(t *testing.T) {
 				}
 			}
 		}
-		Inbounds []struct{ Tag, Listen string }
+		Inbounds []struct {
+			Tag, Listen string
+			DNSMode     string `json:"dns_mode"`
+		}
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		t.Fatal(err)
 	}
 	first := cfg.Route.Rules[0]
+	if cfg.Route.Interface != opts.LANInterface || cfg.Route.Auto || cfg.Inbounds[0].DNSMode != "disabled" {
+		t.Fatal("console mode must pin the uplink and leave Windows DNS alone")
+	}
+	if dns := cfg.Route.Rules[1]; dns.Inbound != "tun-in" || dns.Port != 53 || dns.Action != "hijack-dns" {
+		t.Fatal("Switch DNS must be intercepted after PC bypass and before sniffing")
+	}
 	if first.Outbound != "direct" || len(first.Rules) != 2 || first.Rules[0].Inbound != "tun-in" || !first.Rules[1].Invert || first.Rules[1].CIDR[0] != opts.ConsoleIP+"/32" {
 		t.Fatal("non-console traffic must bypass before DNS")
 	}

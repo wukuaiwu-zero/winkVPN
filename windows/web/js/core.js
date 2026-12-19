@@ -44,6 +44,7 @@ setTheme(theme);
 systemDark.addEventListener('change', () => setTheme(theme));
 
 let statusData = null,
+  expanded = false,
   scene = 'download',
   sortBy = 'default',
   reversed = false;
@@ -105,7 +106,7 @@ async function api(path, body, timeout = 8000, signal) {
       });
     const res = await fetch('/api/' + path, options);
     const value = await res.json();
-    if (!res.ok) throw new Error(value.error || '请求失败');
+    if (!res.ok) throw Object.assign(new Error(value.error || '请求失败'), { status: res.status });
     return value;
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('请求超时，请检查电脑连接');

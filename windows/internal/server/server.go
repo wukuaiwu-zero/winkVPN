@@ -20,6 +20,10 @@ import (
 // Controller coordinates storage, sing-box runner, and Windows gateway manager.
 type Controller struct {
 	ops         sync.Mutex
+	closing     bool
+	autoMu      sync.Mutex
+	autoChecked time.Time
+	autoEnabled bool
 	mu          sync.Mutex
 	pending     string
 	activeLAN   *gateway.NetInfo
@@ -53,6 +57,8 @@ type StatusResponse struct {
 	NAT             *stun.NATResult      `json:"nat,omitempty"`
 	DNSPortBusy     bool                 `json:"dns_port_busy,omitempty"`
 	DNSNote         string               `json:"dns_note,omitempty"`
+	SwitchDNS       string               `json:"switch_dns"`
+	CoreFailed      bool                 `json:"core_failed,omitempty"`
 }
 
 func NewController(store *storage.Store, run *runner.Runner, gw *gateway.Manager, onState func(bool, string), onExit func()) *Controller {
@@ -63,6 +69,17 @@ func NewController(store *storage.Store, run *runner.Runner, gw *gateway.Manager
 		onState: onState,
 		onExit:  onExit,
 	}
+}
+
+// Do not spawn schtasks.exe on every browser's two-second status poll.
+func (c *Controller) autoStart() bool {
+	c.autoMu.Lock()
+	defer c.autoMu.Unlock()
+	if time.Since(c.autoChecked) > 30*time.Second {
+		c.autoEnabled = gateway.IsAutoStartEnabled()
+		c.autoChecked = time.Now()
+	}
+	return c.autoEnabled
 }
 
 func (c *Controller) Status() StatusResponse {
@@ -95,6 +112,10 @@ func (c *Controller) Status() StatusResponse {
 	c.mu.Unlock()
 
 	return StatusResponse{
+		// Use the same TUN-intercepted destination before and after startup.
+		// Existing clients can still use the LAN listener when it is available.
+		SwitchDNS:       config.SwitchFallbackDNS,
+		CoreFailed:      c.runner.Failed(),
 		Running:         running,
 		StartedAt:       c.runner.StartedAtUnix(),
 		HasSubscription: st.SubURL != "",
@@ -105,7 +126,7 @@ func (c *Controller) Status() StatusResponse {
 		Mode:            st.Mode,
 		HTTPPort:        st.HTTPPort,
 		ProxyPort:       st.ProxyPort,
-		AutoStart:       gateway.IsAutoStartEnabled(),
+		AutoStart:       c.autoStart(),
 		Nodes:           st.Nodes,
 		Console:         c.runner.Console(),
 		Traffic:         c.runner.Traffic(),
@@ -119,11 +140,16 @@ func (c *Controller) Status() StatusResponse {
 func (c *Controller) StartBoost() error {
 	c.ops.Lock()
 	defer c.ops.Unlock()
+	if c.closing {
+		return errors.New("WinkVPN 正在退出")
+	}
 	if c.runner.IsRunning() {
 		return nil
 	}
 	// A previous exit watcher may still be waiting for the operation lock.
-	c.gateway.Cleanup()
+	if err := c.gateway.Cleanup(); err != nil {
+		return err
+	}
 	st := c.store.Get()
 	if len(st.Nodes) == 0 {
 		return fmt.Errorf("暂无节点，请先在「设置」中更新订阅")
@@ -157,7 +183,7 @@ func (c *Controller) StartBoost() error {
 		if err := gateway.ProbeDNSBind(dnsListen); err != nil {
 			enableDNS = false
 			dnsPortBusy = true
-			dnsNote = fmt.Sprintf("本机 53 端口 (%s:53) 已被其他程序占用，已自动跳过本地 DNS 监听并由 WinkTun 接管公网 DNS（建议 Switch 首选 DNS 设为 223.5.5.5）", dnsListen)
+			dnsNote = "电脑的 53 端口不可独占。请将 Switch 首选 DNS 设为 " + config.SwitchFallbackDNS + "，网关仍填电脑 IP。"
 			c.runner.AppendLog(fmt.Sprintf("[WinkVPN] 警告: %s (详情: %v)", dnsNote, err))
 		}
 	}
@@ -172,6 +198,8 @@ func (c *Controller) StartBoost() error {
 		EnableDNS:    enableDNS,
 		DNSListen:    dnsListen,
 		EnableTUN:    isWin,
+		LANInterface: netInfo.InterfaceName,
+		LANIP:        netInfo.PCIP,
 		LogLevel:     "info",
 	})
 	if err != nil {
@@ -185,22 +213,21 @@ func (c *Controller) StartBoost() error {
 	}
 
 	if err := c.runner.StartGateway(cfgBytes, st.ClashAPIPort, netInfo.SuggestedNSIP); err != nil {
-		c.gateway.Cleanup()
-		return err
+		return errors.Join(err, c.gateway.Cleanup())
 	}
 
 	if isWin {
 		if err := c.gateway.EnableTunForwarding(c.runner.IsRunning); err != nil {
 			detail := c.runner.LastErrorLine()
-			_ = c.runner.Stop()
-			c.gateway.Cleanup()
+			stopErr := errors.Join(c.runner.Stop(), c.gateway.Cleanup())
 			if errors.Is(err, gateway.ErrCoreExited) {
 				if detail != "" {
-					return fmt.Errorf("sing-box 启动失败: %s", detail)
+					err = fmt.Errorf("sing-box 启动失败: %s", detail)
+				} else {
+					err = errors.New("sing-box 启动后异常退出，请查看运行日志")
 				}
-				return fmt.Errorf("sing-box 启动后异常退出，请查看运行日志")
 			}
-			return err
+			return errors.Join(err, stopErr)
 		}
 	}
 
@@ -228,13 +255,19 @@ func (c *Controller) StartBoost() error {
 func (c *Controller) StopBoost() error {
 	c.ops.Lock()
 	defer c.ops.Unlock()
-	err := c.runner.Stop()
-	c.cleanup()
-	return err
+	return errors.Join(c.runner.Stop(), c.cleanup())
 }
 
-func (c *Controller) cleanup() {
-	c.gateway.Cleanup()
+// Reject queued tray and phone starts once shutdown has begun.
+func (c *Controller) Shutdown() error {
+	c.ops.Lock()
+	defer c.ops.Unlock()
+	c.closing = true
+	return errors.Join(c.runner.Stop(), c.cleanup())
+}
+
+func (c *Controller) cleanup() error {
+	err := c.gateway.Cleanup()
 	c.mu.Lock()
 	c.lastNAT = nil
 	c.activeLAN = nil
@@ -244,6 +277,7 @@ func (c *Controller) cleanup() {
 	if c.onState != nil {
 		c.onState(false, "")
 	}
+	return err
 }
 
 func (c *Controller) ToggleBoost() {

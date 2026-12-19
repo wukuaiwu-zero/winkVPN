@@ -18,6 +18,17 @@ func TestStripANSI(t *testing.T) {
 	}
 }
 
+func TestCrashSurvivesLogRotation(t *testing.T) {
+	r := NewRunner("", t.TempDir())
+	r.AppendLog("runtime: program exceeds 10000-thread limit")
+	for i := 0; i < maxLogLines+1; i++ {
+		r.AppendLog("stack trace")
+	}
+	if r.LastErrorLine() != "runtime: program exceeds 10000-thread limit" {
+		t.Fatal("lost crash reason")
+	}
+}
+
 func TestLastErrorLine(t *testing.T) {
 	r := NewRunner("", t.TempDir())
 	r.AppendLog("[WinkVPN] sing-box 已启动 (PID=18572)")

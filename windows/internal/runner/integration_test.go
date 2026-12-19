@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,6 +22,9 @@ func TestLocalCoreSelectorAndTraffic(t *testing.T) {
 	core, err := filepath.Abs("../../../.build-cache/sing-box")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		core += ".exe"
 	}
 	if _, err := os.Stat(core); os.IsNotExist(err) {
 		t.Skip("no local sing-box")
@@ -85,12 +90,51 @@ func TestLocalCoreSelectorAndTraffic(t *testing.T) {
 	defer resp.Body.Close()
 	for ctx.Err() == nil {
 		if stats := run.Console(); stats != nil && stats.Peaks["second"] > 0 {
-			if err := run.Stop(); err != nil || run.IsRunning() || run.Console() != nil {
+			if err := run.Stop(); err != nil || run.IsRunning() || run.Console() != nil || run.Failed() {
 				t.Fatalf("stop failed: %v", err)
+			}
+			if !strings.Contains(strings.Join(run.Logs(), "\n"), "进程已正常退出") {
+				t.Fatalf("core did not exit gracefully: %v", run.Logs())
 			}
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatalf("missing console samples: %+v", run.Console())
+}
+
+func TestUnexpectedExitAndManualRestart(t *testing.T) {
+	core, err := filepath.Abs("../../../.build-cache/sing-box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		core += ".exe"
+	}
+	if _, err := os.Stat(core); os.IsNotExist(err) {
+		t.Skip("no local sing-box")
+	}
+	r := NewRunner(core, t.TempDir())
+	defer r.Stop()
+	for i := 0; i < 2; i++ {
+		if err := r.Start([]byte(`{"outbounds":[{"type":"direct","tag":"direct"}]}`), 0); err != nil {
+			t.Fatal(err)
+		}
+		if r.Failed() {
+			t.Fatal("stale failure after restart")
+		}
+		if i == 0 {
+			if err := r.cmd.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-r.Done():
+			case <-time.After(3 * time.Second):
+				t.Fatal("no exit notification")
+			}
+			if !r.Failed() || r.IsRunning() {
+				t.Fatal("unexpected exit was not distinguished from manual stop")
+			}
+		}
+	}
 }

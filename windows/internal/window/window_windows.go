@@ -8,7 +8,22 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
+
+func windowSize() string {
+	width, height := 1180, 800
+	// SPI_GETWORKAREA excludes the taskbar on the primary display.
+	var area windows.Rect
+	getArea := windows.NewLazySystemDLL("user32.dll").NewProc("SystemParametersInfoW")
+	if ok, _, _ := getArea.Call(0x0030, 0, uintptr(unsafe.Pointer(&area)), 0); ok != 0 {
+		width = min(width, int(area.Right-area.Left)-24)
+		height = min(height, int(area.Bottom-area.Top)-24)
+	}
+	return fmt.Sprintf("--window-size=%d,%d", width, height)
+}
 
 // Open opens a clean, minimalist standalone app window (Edge/Chrome --app mode)
 // without toolbars or tabs, falling back to the default browser if needed.
@@ -16,7 +31,7 @@ func Open(port int, dataDir string) error {
 	targetURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 	args := []string{
 		"--app=" + targetURL,
-		"--window-size=1180,640",
+		windowSize(),
 		"--no-first-run",
 		"--no-default-browser-check",
 	}

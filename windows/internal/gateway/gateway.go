@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime"
 )
 
 // ErrCoreExited indicates that the sing-box process exited before WinkTun became ready.
@@ -12,6 +13,17 @@ var ErrCoreExited = errors.New("sing-box 进程已提前退出")
 
 // ProbeDNSBind checks whether both UDP and TCP port 53 can be bound on the given IPv4 address.
 func ProbeDNSBind(ip string) error {
+	// Windows may allow a more specific bind over SharedAccess's wildcard
+	// listener. Avoid sharing port 53 when delivery would be ambiguous.
+	if runtime.GOOS == "windows" && ip != "0.0.0.0" {
+		if err := probeDNSAddress("0.0.0.0"); err != nil {
+			return err
+		}
+	}
+	return probeDNSAddress(ip)
+}
+
+func probeDNSAddress(ip string) error {
 	addr := net.JoinHostPort(ip, "53")
 	pc, err := net.ListenPacket("udp4", addr)
 	if err != nil {

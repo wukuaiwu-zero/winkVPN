@@ -3,7 +3,9 @@
 package gateway
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -18,8 +20,9 @@ import (
 )
 
 var (
-	modIphlpapi = windows.NewLazySystemDLL("iphlpapi.dll")
-	procGetBest = modIphlpapi.NewProc("GetBestRoute")
+	modIphlpapi     = windows.NewLazySystemDLL("iphlpapi.dll")
+	procGetBest     = modIphlpapi.NewProc("GetBestRoute")
+	procDeleteRoute = modIphlpapi.NewProc("DeleteIpForwardEntry2")
 
 	modPowrprof        = windows.NewLazySystemDLL("powrprof.dll")
 	procSetSuspendStat = modPowrprof.NewProc("SetSuspendState")
@@ -44,9 +47,10 @@ type mibIPForwardRow struct {
 
 // Manager controls Windows IP forwarding, firewall rules, elevation, Task Scheduler autostart, and power.
 type Manager struct {
-	mu             sync.Mutex
-	enabledIfIndex int
-	rulesEnsured   bool
+	mu           sync.Mutex
+	enabledLAN   uint64
+	tunRoutes    []windows.MibIpForwardRow2
+	rulesEnsured bool
 }
 
 func NewManager() *Manager {
@@ -158,6 +162,10 @@ func (m *Manager) PrepareBeforeStart(ifIndex int, httpPort int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if iface, err := net.InterfaceByName("WinkTun"); err == nil && iface != nil {
+		return fmt.Errorf("WinkTun 已存在，请先退出其他 WinkVPN 实例")
+	}
+
 	if !m.rulesEnsured {
 		ensureFirewallRule("WinkVPN-Web-TCP", "TCP", httpPort)
 		ensureFirewallRule("WinkVPN-DNS-UDP", "UDP", 53)
@@ -177,7 +185,7 @@ func (m *Manager) PrepareBeforeStart(ifIndex int, httpPort int) error {
 		if err := setIPv4Forwarding(ifIndex, true); err != nil {
 			return fmt.Errorf("开启物理网卡 IP 转发失败: %w", err)
 		}
-		m.enabledIfIndex = ifIndex
+		m.enabledLAN = row.InterfaceLuid
 	}
 	return nil
 }
@@ -197,6 +205,13 @@ func (m *Manager) EnableTunForwarding(isAlive func() bool) error {
 			if isAlive != nil && !isAlive() {
 				return ErrCoreExited
 			}
+			routes, err := captureTunRoutes(iface.Index)
+			if err != nil {
+				return fmt.Errorf("记录 WinkTun 路由失败: %w", err)
+			}
+			m.mu.Lock()
+			m.tunRoutes = routes
+			m.mu.Unlock()
 			if err := setIPv4Forwarding(iface.Index, true); err != nil {
 				if isAlive != nil && !isAlive() {
 					return ErrCoreExited
@@ -213,16 +228,85 @@ func (m *Manager) EnableTunForwarding(isAlive func() bool) error {
 	return fmt.Errorf("等待 WinkTun 虚拟网卡就绪超时")
 }
 
-// Cleanup disables forwarding only on a physical NIC we enabled.
-func (m *Manager) Cleanup() {
-	m.mu.Lock()
-	idx := m.enabledIfIndex
-	m.enabledIfIndex = 0
-	m.mu.Unlock()
-
-	if idx > 0 {
-		_ = setIPv4Forwarding(idx, false)
+func captureTunRoutes(index int) ([]windows.MibIpForwardRow2, error) {
+	var table *windows.MibIpForwardTable2
+	if err := windows.GetIpForwardTable2(windows.AF_INET, &table); err != nil {
+		return nil, err
 	}
+	defer windows.FreeMibTable(unsafe.Pointer(table))
+	return managedTunRoutes(index, table.Rows()), nil
+}
+
+func managedTunRoutes(index int, rows []windows.MibIpForwardRow2) []windows.MibIpForwardRow2 {
+	var routes []windows.MibIpForwardRow2
+	for _, row := range rows {
+		if row.InterfaceIndex == uint32(index) && row.InterfaceLuid != 0 && row.Protocol == windows.MIB_IPPROTO_NETMGMT {
+			routes = append(routes, row)
+		}
+	}
+	return routes
+}
+
+// sing-box normally removes the entire adapter. Only remove leftover routes
+// recorded on the new interface, never routes on a reused interface index.
+func removeTunRoute(route windows.MibIpForwardRow2) error {
+	current := route
+	if err := windows.GetIpForwardEntry2(&current); err != nil {
+		if errors.Is(err, windows.ERROR_NOT_FOUND) || errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+			return nil
+		}
+		return err
+	}
+	if !sameTunRoute(route, current) {
+		return nil
+	}
+	code, _, _ := procDeleteRoute.Call(uintptr(unsafe.Pointer(&current)))
+	if code != 0 && syscall.Errno(code) != windows.ERROR_NOT_FOUND {
+		return syscall.Errno(code)
+	}
+	return nil
+}
+
+func sameTunRoute(saved, current windows.MibIpForwardRow2) bool {
+	return saved.InterfaceLuid != 0 && current.InterfaceLuid == saved.InterfaceLuid &&
+		current.InterfaceIndex == saved.InterfaceIndex &&
+		current.Protocol == windows.MIB_IPPROTO_NETMGMT &&
+		current.DestinationPrefix == saved.DestinationPrefix && current.NextHop == saved.NextHop
+}
+
+func (m *Manager) Cleanup() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var result error
+	if len(m.tunRoutes) > 0 {
+		if iface, err := net.InterfaceByName("WinkTun"); err == nil && iface.Index == int(m.tunRoutes[0].InterfaceIndex) {
+			for _, route := range m.tunRoutes {
+				if err := removeTunRoute(route); err != nil {
+					result = fmt.Errorf("清理 WinkTun 路由失败: %w", err)
+				}
+			}
+		}
+		if result == nil {
+			log.Print("WinkTun 路由清理完毕")
+			m.tunRoutes = nil
+		}
+	}
+	if m.enabledLAN != 0 {
+		row := windows.MibIpInterfaceRow{Family: windows.AF_INET, InterfaceLuid: m.enabledLAN}
+		err := windows.GetIpInterfaceEntry(&row)
+		if err == nil && row.ForwardingEnabled != 0 {
+			err = setIPv4Forwarding(int(row.InterfaceIndex), false)
+		}
+		if err != nil && !errors.Is(err, windows.ERROR_NOT_FOUND) {
+			result = errors.Join(result, fmt.Errorf("恢复网卡转发失败: %w", err))
+		} else {
+			m.enabledLAN = 0
+		}
+	}
+	if result != nil {
+		log.Print(result)
+	}
+	return result
 }
 
 func setIPv4Forwarding(ifIndex int, enabled bool) error {

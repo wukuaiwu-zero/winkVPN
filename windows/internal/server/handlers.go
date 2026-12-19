@@ -263,6 +263,9 @@ func (c *Controller) Handler() http.Handler {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		c.autoMu.Lock()
+		c.autoChecked = time.Time{}
+		c.autoMu.Unlock()
 		writeJSON(w, http.StatusOK, c.Status())
 	})
 
@@ -295,6 +298,11 @@ func (c *Controller) Handler() http.Handler {
 		}
 		if !isLoopbackClient(r.RemoteAddr) {
 			writeErr(w, http.StatusForbidden, "仅允许本机控制台退出后台进程")
+			return
+		}
+		// Let the local UI report a cleanup error before it closes.
+		if err := c.Shutdown(); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -377,8 +385,15 @@ func hasTag(nodes []sub.Node, tag string) bool {
 }
 
 func pickPreferredNode(nodes []sub.Node) string {
+	for _, region := range []string{"日本", "香港", "新加坡", "台湾", "韩国"} {
+		for _, n := range nodes {
+			if n.SupportsUDP && n.Region == region {
+				return n.Tag
+			}
+		}
+	}
 	for _, n := range nodes {
-		if n.Region == "日本" && n.Category == "download" {
+		if n.SupportsUDP {
 			return n.Tag
 		}
 	}

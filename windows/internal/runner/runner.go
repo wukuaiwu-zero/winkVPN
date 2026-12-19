@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -40,6 +41,9 @@ type Runner struct {
 	clashAPIPort int
 	cmd          *exec.Cmd
 	running      bool
+	stopping     bool
+	failed       bool
+	crashHeader  string
 	startedAt    time.Time
 	done         chan struct{}
 	cancelWatch  context.CancelFunc
@@ -99,7 +103,6 @@ func (r *Runner) StartGateway(cfgJSON []byte, clashAPIPort int, ip string) error
 	cmd := exec.Command(r.singBoxPath, "run", "-c", cfgPath)
 	// Crucial on Windows so sing-box.exe loads wintun.dll from the same directory.
 	cmd.Dir = filepath.Dir(r.singBoxPath)
-	configureHiddenProc(cmd)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -112,7 +115,8 @@ func (r *Runner) StartGateway(cfgJSON []byte, clashAPIPort int, ip string) error
 		return err
 	}
 
-	if err := cmd.Start(); err != nil {
+	release, err := startCore(cmd)
+	if err != nil {
 		r.mu.Unlock()
 		return fmt.Errorf("启动 sing-box 失败: %w", err)
 	}
@@ -121,6 +125,7 @@ func (r *Runner) StartGateway(cfgJSON []byte, clashAPIPort int, ip string) error
 	done := make(chan struct{})
 	r.cmd = cmd
 	r.running = true
+	r.stopping, r.failed, r.crashHeader = false, false, ""
 	r.startedAt = time.Now()
 	r.clashAPIPort = clashAPIPort
 	r.done = done
@@ -138,7 +143,7 @@ func (r *Runner) StartGateway(cfgJSON []byte, clashAPIPort int, ip string) error
 	if ip != "" {
 		go r.watchConsole(watchCtx, clashAPIPort, ip)
 	}
-	go r.waitProcess(cmd, &logWG, done)
+	go r.waitProcess(cmd, &logWG, done, release)
 
 	// Wait briefly to confirm it didn't crash immediately on bind/TUN creation.
 	time.Sleep(450 * time.Millisecond)
@@ -166,26 +171,30 @@ func (r *Runner) Stop() error {
 	}
 	cmd := r.cmd
 	done := r.done
+	r.stopping = true
 	if r.cancelWatch != nil {
 		r.cancelWatch()
 	}
-	r.running = false
-	r.startedAt = time.Time{}
-	r.traffic = TrafficStats{}
-	r.console = nil
 	r.appendLogLocked("[WinkVPN] 正在停止 sing-box...")
 	r.mu.Unlock()
 
-	if cmd.Process != nil {
-		_ = cmd.Process.Kill()
-	}
-	if done != nil {
+	if err := interruptCore(cmd); err == nil {
 		select {
 		case <-done:
-		case <-time.After(2 * time.Second):
+			return nil
+		case <-time.After(4 * time.Second):
 		}
+		log.Printf("sing-box 未及时退出，将强制停止")
+	} else {
+		log.Printf("通知 sing-box 退出失败: %v", err)
 	}
-	return nil
+	_ = cmd.Process.Kill()
+	select {
+	case <-done:
+		return nil
+	case <-time.After(2 * time.Second):
+		return fmt.Errorf("等待 sing-box 退出超时")
+	}
 }
 
 // Done closes when this particular process exits, including an unexpected exit.
@@ -200,6 +209,13 @@ func (r *Runner) IsRunning() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.running
+}
+
+// Failed distinguishes an unexpected exit from a user-initiated stop.
+func (r *Runner) Failed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.failed
 }
 
 // StartedAtUnix returns the current boost session start time in Unix milliseconds, or 0 if idle.
@@ -232,6 +248,9 @@ func (r *Runner) Logs() []string {
 func (r *Runner) LastErrorLine() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.crashHeader != "" {
+		return r.crashHeader
+	}
 	startIdx := 0
 	for i := len(r.logs) - 1; i >= 0; i-- {
 		if strings.Contains(r.logs[i], "[WinkVPN] sing-box 已启动") {
@@ -342,14 +361,22 @@ func (r *Runner) consumeLogs(rc io.ReadCloser, wg *sync.WaitGroup) {
 	}
 }
 
-func (r *Runner) waitProcess(cmd *exec.Cmd, logWG *sync.WaitGroup, done chan struct{}) {
+func (r *Runner) waitProcess(cmd *exec.Cmd, logWG *sync.WaitGroup, done chan struct{}, release func()) {
 	defer close(done)
 	logWG.Wait()
 	err := cmd.Wait()
+	release()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cmd == cmd {
 		r.running = false
+		r.failed = !r.stopping
+		if r.failed {
+			log.Printf("sing-box 意外退出，退出码 %d", cmd.ProcessState.ExitCode())
+			if r.crashHeader != "" {
+				r.appendLogLocked("[WinkVPN] 内核异常摘要 " + r.crashHeader)
+			}
+		}
 		r.startedAt = time.Time{}
 		r.traffic = TrafficStats{}
 		r.console = nil
@@ -417,6 +444,11 @@ func (r *Runner) appendLog(line string) {
 }
 
 func (r *Runner) appendLogLocked(line string) {
+	// A Go runtime dump can displace its cause from the bounded log in milliseconds.
+	if r.crashHeader == "" && (strings.HasPrefix(line, "panic:") ||
+		strings.HasPrefix(line, "fatal error:") || strings.HasPrefix(line, "runtime: program exceeds")) {
+		r.crashHeader = line
+	}
 	if len(r.logs) >= maxLogLines {
 		copy(r.logs, r.logs[1:])
 		r.logs[len(r.logs)-1] = line

@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
-	"path/filepath"
+	"os"
+	"os/signal"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -56,6 +56,17 @@ func TestServerStatusAndLANGuard(t *testing.T) {
 	h.ServeHTTP(rec3, req3)
 	if rec3.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for public IP, got %d", rec3.Code)
+	}
+}
+
+func TestPreferredNodeForSwitch(t *testing.T) {
+	nodes := []sub.Node{
+		{Tag: "tcp", Region: "日本"},
+		{Tag: "us", Region: "美国", SupportsUDP: true},
+		{Tag: "hk", Region: "香港", SupportsUDP: true},
+	}
+	if pickPreferredNode(nodes) != "hk" || pickPreferredNode(nodes[:1]) != "tcp" {
+		t.Fatal("prefer nearby UDP while preserving TCP-only subscriptions")
 	}
 }
 
@@ -146,6 +157,28 @@ func TestExitEndpointLoopbackOnly(t *testing.T) {
 	if !exited.Load() {
 		t.Fatal("expected onExit to be invoked for loopback /api/exit")
 	}
+	if err := ctrl.StartBoost(); err == nil || !strings.Contains(err.Error(), "正在退出") {
+		t.Fatalf("queued start accepted during shutdown: %v", err)
+	}
+}
+
+// Reuse the test executable so the fake core also works on Windows without sh.
+func TestMain(m *testing.M) {
+	if os.Getenv("WINK_TEST_CORE") == "1" && len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "check":
+			return
+		case "run":
+			stop := make(chan os.Signal, 1)
+			signal.Notify(stop, os.Interrupt)
+			select {
+			case <-stop:
+			case <-time.After(15 * time.Second):
+			}
+			return
+		}
+	}
+	os.Exit(m.Run())
 }
 
 func TestTestNATImmediateTCPOnlyNode(t *testing.T) {
@@ -168,10 +201,9 @@ func TestTestNATImmediateTCPOnlyNode(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Fake core script that passes `check` and sleeps during `run` so runner.IsRunning() is true.
-	fakeCore := filepath.Join(tmp, "fake-sing-box.sh")
-	script := "#!/bin/sh\nif [ \"$1\" = \"check\" ]; then exit 0; fi\nsleep 5\n"
-	if err := writeExecutable(fakeCore, script); err != nil {
+	t.Setenv("WINK_TEST_CORE", "1")
+	fakeCore, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -202,12 +234,6 @@ func TestTestNATImmediateTCPOnlyNode(t *testing.T) {
 	if !strings.Contains(status.NAT.Detail, "HTTP") {
 		t.Fatalf("expected HTTP protocol mentioned in detail, got %q", status.NAT.Detail)
 	}
-}
-
-func writeExecutable(path, content string) error {
-	cmd := exec.Command("sh", "-c", "cat > \"$1\" && chmod +x \"$1\"", "sh", path)
-	cmd.Stdin = strings.NewReader(content)
-	return cmd.Run()
 }
 
 func TestRemoteApprovalAndStatusMetadata(t *testing.T) {

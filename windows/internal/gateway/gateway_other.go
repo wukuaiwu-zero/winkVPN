@@ -74,7 +74,7 @@ func (m *Manager) EnableTunForwarding(isAlive func() bool) error {
 	return nil
 }
 
-func (m *Manager) Cleanup() {}
+func (m *Manager) Cleanup() error { return nil }
 
 func IsAutoStartEnabled() bool {
 	return false

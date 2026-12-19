@@ -1,12 +1,23 @@
 'use strict';
+let missedPolls = 0;
 async function poll() {
   if (busy) return;
   const seq = ++revision;
   try {
     const s = await api('status', undefined, 4500);
-    if (seq === revision) receive(s);
+    if (seq === revision) {
+      missedPolls = 0;
+      receive(s);
+    }
   } catch (e) {
     if (seq !== revision) return;
+    if (!offline && e.status !== 403 && ++missedPolls < 3) {
+      $('host').classList.remove('online');
+      $('host').textContent = '正在重连控制台';
+      $('notice').textContent = '正在重新连接控制台，暂时显示上次状态。';
+      $('notice').hidden = false;
+      return;
+    }
     offline = true;
     batch?.controller.abort();
     $('notice').textContent = e.message;
@@ -18,7 +29,7 @@ async function poll() {
 async function watch() {
   await poll();
   if ($('remote').open) await refreshClients();
-  setTimeout(watch, 2000);
+  setTimeout(watch, missedPolls ? 1000 : 2000);
 }
 async function change(path, body = {}, message) {
   if (busy || offline) return false;
@@ -27,7 +38,10 @@ async function change(path, body = {}, message) {
   render();
   try {
     const s = await api(path, body, 32000);
-    if (s.net) receive(s);
+    if (s.net) {
+      missedPolls = 0;
+      receive(s);
+    }
     if (message) toast(message);
     return true;
   } catch (e) {
@@ -99,6 +113,12 @@ async function measure(rows) {
   }
 }
 $('batch').onclick = () => measure(filteredNodes());
+$('expand').onclick = () => {
+  expanded = !expanded;
+  $('search').value = '';
+  renderNodes();
+  $('nodes').scrollTop = 0;
+};
 $('search').oninput = () => {
   renderNodes();
   $('nodes').scrollTop = 0;
@@ -109,6 +129,7 @@ all('[data-scene]').forEach(
       if (b.dataset.scene === scene) return;
       batch?.controller.abort();
       scene = b.dataset.scene;
+      expanded = false;
       sortBy = 'default';
       reversed = false;
       $('search').value = '';
@@ -134,6 +155,9 @@ $('boost').onclick = async () => {
     if (remote) return toast('请先在电脑上导入订阅');
     openSheet('settings');
   } else if (scene === 'game' && !selected().supports_udp) {
+    if (!s.nodes.some(n => n.supports_udp)) return openSheet('settings');
+    $('search').value = '';
+    renderNodes();
     $('nodes').querySelector('.pick')?.focus();
     toast('请在列表中选择支持 UDP 的线路');
   } else if (s.net.platform === 'windows' && !s.net.is_admin) {
@@ -205,10 +229,12 @@ $('subscription').onsubmit = async e => {
   e.preventDefault();
   if (await change('sub/update', { sub_url: $('url').value.trim() }, '订阅已更新')) {
     $('url').value = '';
+    expanded = false;
     $('search').value = '';
     rowCache.clear();
     measurements.clear();
     renderNodes();
+    $('settings').close();
   }
 };
 $('gateway').onsubmit = async e => {

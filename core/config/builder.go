@@ -13,6 +13,8 @@ import (
 const (
 	ModeConsoleOnly = "console_only"
 	ModeGlobalRule  = "global_rule"
+	// This address must stay inside WinkTun even when PC resolvers bypass it.
+	SwitchFallbackDNS = "8.8.8.8"
 )
 
 // GatewayOptions configures Windows LAN Gateway + TUN transparent proxy generation for sing-box v1.14.
@@ -26,6 +28,8 @@ type GatewayOptions struct {
 	EnableDNS    bool   // bind direct DNS inbound on port 53 for Switch DNS hijack (default true)
 	DNSListen    string // IP address to bind dns-in (defaults to "0.0.0.0" when empty)
 	EnableTUN    bool   // enable WinkTun gvisor TUN inbound (default true)
+	LANInterface string // physical uplink selected before installing TUN routes
+	LANIP        string // physical IPv4 source for outbound sockets
 	LogLevel     string // info, warn, error
 }
 
@@ -62,8 +66,23 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 	}
 
 	inbounds := make([]map[string]any, 0, 3)
+	localDNS := map[string]any{"tag": "dns_local", "type": "udp", "server": "223.5.5.5"}
 	if opts.EnableTUN {
-		inbounds = append(inbounds, map[string]any{
+		if opts.LANIP != "" {
+			ip := net.ParseIP(opts.LANIP).To4()
+			if ip == nil {
+				return nil, errors.New("未获取到有效的局域网 IPv4 地址")
+			}
+			localDNS["inet4_bind_address"] = ip.String()
+			for _, ob := range outbounds {
+				if ob["type"] == "selector" || ob["detour"] != nil || ob["network_strategy"] != nil ||
+					ob["bind_interface"] != nil || ob["inet4_bind_address"] != nil {
+					continue
+				}
+				ob["inet4_bind_address"] = ip.String()
+			}
+		}
+		tun := map[string]any{
 			"type":           "tun",
 			"tag":            "tun-in",
 			"interface_name": "WinkTun",
@@ -82,7 +101,16 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 				"224.0.0.0/4",
 				"255.255.255.255/32",
 			},
-		})
+		}
+		if opts.Mode == ModeConsoleOnly {
+			// Keep Windows on its original DNS. Switch DNS is routed explicitly below.
+			tun["dns_mode"] = "disabled"
+			// These bootstrap resolvers were repeatedly re-entering direct UDP
+			// forwarding on Windows. Keep them on the physical route.
+			excluded := tun["route_exclude_address"].([]string)
+			tun["route_exclude_address"] = append(excluded, "223.5.5.5/32", "119.29.29.29/32")
+		}
+		inbounds = append(inbounds, tun)
 	}
 	if opts.EnableDNS {
 		dnsListen := strings.TrimSpace(opts.DNSListen)
@@ -120,7 +148,11 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 			"outbound": "direct",
 		})
 	}
-	routeRules = append(routeRules, map[string]any{"action": "sniff"})
+	if opts.EnableTUN {
+		routeRules = append(routeRules, map[string]any{
+			"inbound": "tun-in", "port": 53, "action": "hijack-dns",
+		})
+	}
 	if opts.EnableDNS {
 		routeRules = append(routeRules, map[string]any{
 			"inbound": "dns-in",
@@ -128,6 +160,7 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 		})
 	}
 	routeRules = append(routeRules,
+		map[string]any{"action": "sniff"},
 		map[string]any{"protocol": "dns", "action": "hijack-dns"},
 		map[string]any{"ip_is_private": true, "outbound": "direct"},
 	)
@@ -140,6 +173,14 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 		})
 	}
 
+	route := map[string]any{
+		"rules": routeRules, "final": "proxy", "default_domain_resolver": "dns_local",
+	}
+	if opts.EnableTUN && opts.LANInterface != "" {
+		route["default_interface"] = opts.LANInterface
+	} else {
+		route["auto_detect_interface"] = true
+	}
 	cfg := map[string]any{
 		"log": map[string]any{
 			"level":     opts.LogLevel,
@@ -153,11 +194,7 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 					"server": "1.1.1.1",
 					"detour": "proxy",
 				},
-				{
-					"tag":    "dns_local",
-					"type":   "udp",
-					"server": "223.5.5.5",
-				},
+				localDNS,
 			},
 			"rules": []map[string]any{
 				{
@@ -170,12 +207,7 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 		},
 		"inbounds":  inbounds,
 		"outbounds": outbounds,
-		"route": map[string]any{
-			"rules":                   routeRules,
-			"final":                   "proxy",
-			"auto_detect_interface":   true,
-			"default_domain_resolver": "dns_local",
-		},
+		"route":     route,
 		"experimental": map[string]any{
 			"clash_api": map[string]any{
 				"external_controller": fmt.Sprintf("127.0.0.1:%d", opts.ClashAPIPort),

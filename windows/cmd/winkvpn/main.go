@@ -76,7 +76,9 @@ func main() {
 	shutdown := func() {
 		onceShutdown.Do(func() {
 			if ctrl != nil {
-				_ = ctrl.StopBoost()
+				if err := ctrl.Shutdown(); err != nil {
+					log.Printf("退出时网络清理失败: %v", err)
+				}
 			}
 			if tr != nil {
 				tr.Quit()

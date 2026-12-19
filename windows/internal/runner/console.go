@@ -14,6 +14,7 @@ import (
 // polls are deliberately omitted instead of attributing PC traffic to a console.
 type ConsoleStats struct {
 	Active  int              `json:"active"`
+	Seen    bool             `json:"seen"`
 	DownBps int64            `json:"down_bps"`
 	Peaks   map[string]int64 `json:"peaks"`
 }
@@ -41,6 +42,7 @@ func measureConsole(ip string, rows []connection, previous map[string]int64, int
 		}
 	}
 	stats.Active = len(current)
+	stats.Seen = stats.Active > 0
 	for tag, rate := range rates {
 		stats.DownBps += rate
 		peaks[tag] = max(peaks[tag], rate)
@@ -65,6 +67,7 @@ func (r *Runner) watchConsole(ctx context.Context, port int, ip string) {
 	var previous map[string]int64
 	var last time.Time
 	peaks := map[string]int64{}
+	seen := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -86,6 +89,8 @@ func (r *Runner) watchConsole(ctx context.Context, port int, ip string) {
 			if resp.StatusCode == 200 && err == nil {
 				now := time.Now()
 				stats, previous = measureConsole(ip, data.Connections, previous, now.Sub(last), peaks)
+				seen = seen || stats.Seen
+				stats.Seen = seen
 				last = now
 			}
 		}
