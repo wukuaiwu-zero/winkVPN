@@ -84,6 +84,10 @@ func clashProxyToSingBox(p map[string]any) (map[string]any, string, bool) {
 			ob["tls"] = tlsObj
 		}
 	case "socks5", "socks":
+		// sing-box v1.14 socks outbound does not support a "tls" field.
+		if boolVal(p["tls"]) {
+			return nil, "", false
+		}
 		ob["type"] = "socks"
 		ob["version"] = "5"
 		if u := strVal(p["username"]); u != "" {
@@ -91,9 +95,6 @@ func clashProxyToSingBox(p map[string]any) (map[string]any, string, bool) {
 		}
 		if pw := strVal(p["password"]); pw != "" {
 			ob["password"] = pw
-		}
-		if tlsObj := buildClashTLS(p, false); tlsObj != nil {
-			ob["tls"] = tlsObj
 		}
 	case "ss", "shadowsocks":
 		ob["type"] = "shadowsocks"

@@ -9,7 +9,7 @@ import (
 )
 
 // Open opens the WinkVPN local UI in the default browser on non-Windows dev environments.
-func Open(port int) error {
+func Open(port int, _ string) error {
 	targetURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 	switch runtime.GOOS {
 	case "darwin":

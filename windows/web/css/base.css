@@ -46,7 +46,7 @@ button, input {
 
 .app {
   width: 100%;
-  max-width: 1040px;
+  max-width: 1240px;
   margin: 0 auto;
   padding: 12px 18px 14px;
   display: flex;
@@ -242,6 +242,11 @@ body.is-boosting .status-dot {
   background: var(--amber-soft);
   border-color: var(--amber-border);
   color: var(--amber-ink);
+}
+
+.util-btn.exit-btn:hover {
+  border-color: var(--coral);
+  color: var(--coral-ink);
 }
 
 .theme-swatch-dot {

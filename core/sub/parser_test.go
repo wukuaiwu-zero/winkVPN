@@ -130,3 +130,36 @@ proxies:
 		t.Fatalf("expected http non-udp node, got %+v", nodes[3])
 	}
 }
+
+func TestParseClashYAMLSocks5TLSHandling(t *testing.T) {
+	sample := []byte(`
+proxies:
+  - name: "tls-socks"
+    type: socks5
+    server: tls.example.com
+    port: 443
+    username: u
+    password: p
+    tls: true
+  - name: "plain-socks"
+    type: socks5
+    server: plain.example.com
+    port: 1080
+    username: u
+    password: p
+`)
+
+	nodes, err := ParseClashYAML(sample)
+	if err != nil {
+		t.Fatalf("ParseClashYAML failed: %v", err)
+	}
+	if len(nodes) != 1 {
+		t.Fatalf("expected 1 node (skipping tls socks5), got %d: %+v", len(nodes), nodes)
+	}
+	if nodes[0].Tag != "plain-socks" || nodes[0].Type != "socks" {
+		t.Fatalf("unexpected parsed node: %+v", nodes[0])
+	}
+	if _, hasTLS := nodes[0].Outbound["tls"]; hasTLS {
+		t.Fatalf("plain socks5 outbound must not contain tls field: %+v", nodes[0].Outbound)
+	}
+}

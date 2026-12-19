@@ -26,6 +26,7 @@ import (
 func main() {
 	minimized := flag.Bool("minimized", false, "启动时静默最小化到系统托盘")
 	noTray := flag.Bool("no-tray", false, "无托盘模式（控制台前台运行）")
+	waitPort := flag.Bool("wait-port", false, "等待旧实例释放监听端口")
 	flag.Parse()
 
 	dataDir := storage.DefaultDataDir()
@@ -45,9 +46,16 @@ func main() {
 	// If another instance is already listening on HTTPPort, just open its window and exit.
 	addr := fmt.Sprintf("0.0.0.0:%d", st.HTTPPort)
 	ln, err := net.Listen("tcp", addr)
+	if err != nil && *waitPort {
+		deadline := time.Now().Add(4 * time.Second)
+		for err != nil && time.Now().Before(deadline) {
+			time.Sleep(150 * time.Millisecond)
+			ln, err = net.Listen("tcp", addr)
+		}
+	}
 	if err != nil {
 		if !*minimized {
-			_ = window.Open(st.HTTPPort)
+			_ = window.Open(st.HTTPPort, dataDir)
 		}
 		return
 	}
@@ -101,7 +109,7 @@ func main() {
 		tr = tray.Start(tray.Callbacks{
 			DataDir: dataDir,
 			OnOpenWindow: func() {
-				_ = window.Open(st.HTTPPort)
+				_ = window.Open(st.HTTPPort, dataDir)
 			},
 			OnToggleBoost: func() {
 				ctrl.ToggleBoost()
@@ -120,7 +128,7 @@ func main() {
 	}
 
 	if !*minimized && !*noTray {
-		_ = window.Open(st.HTTPPort)
+		_ = window.Open(st.HTTPPort, dataDir)
 	}
 
 	sigCh := make(chan os.Signal, 1)

@@ -13,6 +13,7 @@
   flex-direction: column;
   gap: 10px;
   min-height: 0;
+  overflow-y: auto;
 }
 
 .card {
@@ -196,6 +197,12 @@
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 6px;
+}
+
+@media (min-width: 1020px) {
+  .theme-picker {
+    grid-template-columns: repeat(4, 1fr);
+  }
 }
 
 .theme-card {

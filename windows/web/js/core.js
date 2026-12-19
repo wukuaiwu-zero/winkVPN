@@ -78,12 +78,15 @@ const $ = (id) => document.getElementById(id);
 function applyEnvironmentChrome() {
   const qrBtn = $("openRemoteQrBtn");
   const powerCard = $("powerCard");
+  const exitBtn = $("exitAppBtn");
   if (isLanRemote) {
     qrBtn.hidden = true;
     powerCard.hidden = false;
+    if (exitBtn) exitBtn.hidden = true;
   } else {
     qrBtn.hidden = false;
     powerCard.hidden = true;
+    if (exitBtn) exitBtn.hidden = false;
   }
 }
 

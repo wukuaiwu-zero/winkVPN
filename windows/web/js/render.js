@@ -73,7 +73,9 @@ function renderStatus(st) {
   if (st.nat && st.nat.nat_type) {
     const nt = st.nat.nat_type;
     $("natValue").textContent = nt;
-    $("natDetail").textContent = st.nat.detail || st.nat.label || "";
+    const detailText = st.nat.detail || st.nat.label || "";
+    $("natDetail").textContent = detailText;
+    $("natDetail").title = detailText;
     natBadge.hidden = false;
     if (nt === "NAT A" || nt === "NAT B") {
       natDeck.classList.add("nat-good");
@@ -83,11 +85,13 @@ function renderStatus(st) {
       natBadge.textContent = "受限联机";
     } else {
       natDeck.classList.add("nat-bad");
-      natBadge.textContent = "UDP 不可用";
+      natBadge.textContent = st.nat.label || "UDP 不可用";
     }
   } else {
     $("natValue").textContent = "未检测";
-    $("natDetail").textContent = running ? "点击右侧「测 NAT」验证 P2P 联机等级" : "开启加速后点击右侧检测 UDP 穿透";
+    const idleDetail = running ? "点击右侧「测 NAT」验证 P2P 联机等级" : "开启加速后点击右侧检测 UDP 穿透";
+    $("natDetail").textContent = idleDetail;
+    $("natDetail").title = "";
     natBadge.hidden = true;
   }
 

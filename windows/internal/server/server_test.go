@@ -1,11 +1,17 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"winkvpn/core/sub"
 	"winkvpn/windows/internal/gateway"
 	"winkvpn/windows/internal/runner"
 	"winkvpn/windows/internal/storage"
@@ -94,4 +100,108 @@ func TestEmbeddedWebAssets(t *testing.T) {
 			t.Errorf("GET %s: expected non-empty body", p)
 		}
 	}
+}
+
+func TestExitEndpointLoopbackOnly(t *testing.T) {
+	tmp := t.TempDir()
+	store, err := storage.NewStore(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exited atomic.Bool
+	ctrl := NewController(store, runner.NewRunner("", tmp), gateway.NewManager(), nil, func() {
+		exited.Store(true)
+	})
+	h := ctrl.Handler()
+
+	// LAN IP must be rejected with 403
+	reqLAN := httptest.NewRequest(http.MethodPost, "/api/exit", nil)
+	reqLAN.RemoteAddr = "192.168.1.50:40000"
+	recLAN := httptest.NewRecorder()
+	h.ServeHTTP(recLAN, reqLAN)
+	if recLAN.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for LAN /api/exit, got %d", recLAN.Code)
+	}
+	time.Sleep(180 * time.Millisecond)
+	if exited.Load() {
+		t.Fatal("onExit must not be called for LAN request")
+	}
+
+	// Loopback IP -> 200 and calls onExit
+	reqLocal := httptest.NewRequest(http.MethodPost, "/api/exit", nil)
+	reqLocal.RemoteAddr = "127.0.0.1:54321"
+	recLocal := httptest.NewRecorder()
+	h.ServeHTTP(recLocal, reqLocal)
+	if recLocal.Code != http.StatusOK {
+		t.Fatalf("expected 200 for loopback /api/exit, got %d", recLocal.Code)
+	}
+	deadline := time.Now().Add(1 * time.Second)
+	for !exited.Load() && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !exited.Load() {
+		t.Fatal("expected onExit to be invoked for loopback /api/exit")
+	}
+}
+
+func TestTestNATImmediateTCPOnlyNode(t *testing.T) {
+	tmp := t.TempDir()
+	store, err := storage.NewStore(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(s *storage.Settings) {
+		s.SelectedTag = "http-node"
+		s.Nodes = []sub.Node{
+			{
+				Tag:         "http-node",
+				Type:        "http",
+				SupportsUDP: false,
+				Category:    "download",
+			},
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fake core script that passes `check` and sleeps during `run` so runner.IsRunning() is true.
+	fakeCore := filepath.Join(tmp, "fake-sing-box.sh")
+	script := "#!/bin/sh\nif [ \"$1\" = \"check\" ]; then exit 0; fi\nsleep 5\n"
+	if err := writeExecutable(fakeCore, script); err != nil {
+		t.Fatal(err)
+	}
+
+	run := runner.NewRunner(fakeCore, tmp)
+	if err := run.Start([]byte(`{}`), 19090); err != nil {
+		t.Fatalf("fake runner start failed: %v", err)
+	}
+	defer func() { _ = run.Stop() }()
+
+	ctrl := NewController(store, run, gateway.NewManager(), nil, nil)
+	h := ctrl.Handler()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/node/test-nat", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	var status StatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.NAT == nil || status.NAT.NATType != "NAT F" || status.NAT.Label != "仅支持 TCP" {
+		t.Fatalf("expected immediate NAT F (仅支持 TCP), got %+v", status.NAT)
+	}
+	if !strings.Contains(status.NAT.Detail, "HTTP") {
+		t.Fatalf("expected HTTP protocol mentioned in detail, got %q", status.NAT.Detail)
+	}
+}
+
+func writeExecutable(path, content string) error {
+	cmd := exec.Command("sh", "-c", "cat > \"$1\" && chmod +x \"$1\"", "sh", path)
+	cmd.Stdin = strings.NewReader(content)
+	return cmd.Run()
 }

@@ -32,6 +32,33 @@ document.querySelectorAll(".filter-btn").forEach((btn) => {
 $("openSwitchGuideBtn").onclick = () => openDialog($("switchGuideDialog"));
 $("cabinGuideLink").onclick = () => openDialog($("switchGuideDialog"));
 $("openRemoteQrBtn").onclick = () => openDialog($("remoteQrDialog"));
+if ($("exitAppBtn")) {
+  $("exitAppBtn").onclick = async () => {
+    const running = Boolean(state.status?.running);
+    const ok = await confirmAction({
+      title: "确认完全退出 WinkVPN？",
+      desc: running
+        ? "退出后将立即停止 Switch 加速，并关闭后台服务与系统托盘进程。"
+        : "将关闭 WinkVPN 后台服务与系统托盘进程。",
+      okText: "退出后台",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api("/api/exit", { method: "POST" });
+      showToast("WinkVPN 正在退出…", "info");
+      setTimeout(() => {
+        try {
+          window.close();
+        } catch {
+          /* ignore */
+        }
+      }, 220);
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  };
+}
 
 $("lanUrlIco").innerHTML = ICON_COPY;
 $("macIco").innerHTML = ICON_COPY;

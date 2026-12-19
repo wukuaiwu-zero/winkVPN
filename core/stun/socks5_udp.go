@@ -122,7 +122,11 @@ func openSOCKS5UDP(ctx context.Context, socksAddr string) (*socks5UDPAssoc, erro
 
 	_ = tcpConn.SetDeadline(time.Time{}) // clear deadline so control socket stays alive
 
-	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	bindIP := net.IPv4zero
+	if relayIP.IsLoopback() {
+		bindIP = net.IPv4(127, 0, 0, 1)
+	}
+	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: bindIP, Port: 0})
 	if err != nil {
 		_ = tcpConn.Close()
 		return nil, err
@@ -135,44 +139,69 @@ func openSOCKS5UDP(ctx context.Context, socksAddr string) (*socks5UDPAssoc, erro
 	}, nil
 }
 
-func (s *socks5UDPAssoc) stunBind(ctx context.Context, server string, changeIPPort bool) (string, time.Duration, error) {
+func resolveSTUNIPv4(ctx context.Context, host string) (string, bool) {
+	if ip := net.ParseIP(host); ip != nil {
+		if ip4 := ip.To4(); ip4 != nil {
+			return ip4.String(), true
+		}
+		return host, false
+	}
+	rctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIP(rctx, "ip4", host)
+	if err != nil || len(ips) == 0 {
+		return host, false
+	}
+	if ip4 := ips[0].To4(); ip4 != nil {
+		return ip4.String(), true
+	}
+	return host, false
+}
+
+func (s *socks5UDPAssoc) stunBind(ctx context.Context, server string, changeIPPort bool) (string, string, time.Duration, error) {
 	host, portStr, err := net.SplitHostPort(server)
 	if err != nil {
-		return "", 0, err
+		return "", "", 0, err
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil {
-		return "", 0, err
+		return "", "", 0, err
 	}
+
+	targetHost, _ := resolveSTUNIPv4(ctx, host)
+	targetKey := net.JoinHostPort(targetHost, strconv.Itoa(port))
 
 	txID := make([]byte, 12)
 	if _, err := rand.Read(txID); err != nil {
-		return "", 0, err
+		return "", targetKey, 0, err
 	}
 	stunReq := buildSTUNBindingRequest(txID, changeIPPort)
-	pkt := wrapSOCKS5UDP(host, port, stunReq)
+	pkt := wrapSOCKS5UDP(targetHost, port, stunReq)
 
-	timeout := 3200 * time.Millisecond
+	timeout := 2500 * time.Millisecond
 	if changeIPPort {
-		timeout = 1800 * time.Millisecond
+		timeout = 1500 * time.Millisecond
 	}
 	if dl, ok := ctx.Deadline(); ok {
 		if rem := time.Until(dl); rem < timeout {
 			timeout = rem
 		}
 	}
+	if timeout <= 0 {
+		return "", targetKey, 0, context.DeadlineExceeded
+	}
 	_ = s.udpConn.SetDeadline(time.Now().Add(timeout))
 
 	start := time.Now()
 	if _, err := s.udpConn.WriteToUDP(pkt, s.relay); err != nil {
-		return "", 0, err
+		return "", targetKey, 0, err
 	}
 
 	buf := make([]byte, 2048)
 	for {
 		n, _, err := s.udpConn.ReadFromUDP(buf)
 		if err != nil {
-			return "", 0, err
+			return "", targetKey, 0, err
 		}
 		payload, err := unwrapSOCKS5UDP(buf[:n])
 		if err != nil {
@@ -182,7 +211,7 @@ func (s *socks5UDPAssoc) stunBind(ctx context.Context, server string, changeIPPo
 		if err != nil {
 			continue
 		}
-		return mapped, time.Since(start), nil
+		return mapped, targetKey, time.Since(start), nil
 	}
 }
 

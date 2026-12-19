@@ -3,11 +3,13 @@
 package tray
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -35,7 +37,13 @@ const (
 	nifTip     = 0x00000004
 
 	imageIcon      = 1
+	lrDefaultColor = 0x00000000
 	lrLoadFromFile = 0x00000010
+
+	smCxSmIcon     = 49
+	smCySmIcon     = 50
+	idiApplication = 32512
+	msgfltAllow    = 1
 
 	mfString    = 0x00000000
 	mfChecked   = 0x00000008
@@ -66,7 +74,11 @@ var (
 	procGetMessageW        = modUser32.NewProc("GetMessageW")
 	procTranslateMessage   = modUser32.NewProc("TranslateMessage")
 	procDispatchMessageW   = modUser32.NewProc("DispatchMessageW")
-	procLoadImageW         = modUser32.NewProc("LoadImageW")
+	procLoadImageW                  = modUser32.NewProc("LoadImageW")
+	procLoadIconW                   = modUser32.NewProc("LoadIconW")
+	procGetSystemMetrics            = modUser32.NewProc("GetSystemMetrics")
+	procRegisterWindowMessageW      = modUser32.NewProc("RegisterWindowMessageW")
+	procChangeWindowMessageFilterEx = modUser32.NewProc("ChangeWindowMessageFilterEx")
 	procCreatePopupMenu    = modUser32.NewProc("CreatePopupMenu")
 	procDestroyMenu        = modUser32.NewProc("DestroyMenu")
 	procAppendMenuW        = modUser32.NewProc("AppendMenuW")
@@ -136,16 +148,19 @@ type Callbacks struct {
 
 // Tray wraps the Win32 system tray lifecycle.
 type Tray struct {
-	mu      sync.Mutex
-	hwnd    windows.HWND
-	hIcon   windows.Handle
-	tooltip string
-	cb      Callbacks
+	mu               sync.Mutex
+	hwnd             windows.HWND
+	hIcon            windows.Handle
+	tooltip          string
+	wmTaskbarCreated uint32
+	done             chan struct{}
+	cb               Callbacks
 }
 
 func Start(cb Callbacks) *Tray {
 	t := &Tray{
 		tooltip: "WinkVPN - Switch 加速",
+		done:    make(chan struct{}),
 		cb:      cb,
 	}
 	ready := make(chan struct{})
@@ -167,15 +182,23 @@ func (t *Tray) UpdateTooltip(tip string) {
 func (t *Tray) Quit() {
 	t.mu.Lock()
 	hwnd := t.hwnd
+	done := t.done
 	t.mu.Unlock()
 	if hwnd != 0 {
 		_, _, _ = procPostMessageW.Call(uintptr(hwnd), wmQuitTray, 0, 0)
+		if done != nil {
+			select {
+			case <-done:
+			case <-time.After(600 * time.Millisecond):
+			}
+		}
 	}
 }
 
 func (t *Tray) runLoop(ready chan struct{}) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	defer close(t.done)
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	className, _ := windows.UTF16PtrFromString("WinkVPNTrayClass")
@@ -190,18 +213,35 @@ func (t *Tray) runLoop(ready chan struct{}) {
 		HInstance:     windows.Handle(hInst),
 		LpszClassName: className,
 	}
-	_, _, _ = procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+	atom, _, regErr := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+	if atom == 0 {
+		log.Printf("托盘窗口类注册失败: %v", regErr)
+	}
 
 	winName, _ := windows.UTF16PtrFromString("WinkVPNTray")
-	hwndRaw, _, _ := procCreateWindowExW.Call(
+	hwndRaw, _, createErr := procCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(winName)),
 		0, 0, 0, 0, 0, 0, 0, hInst, 0,
 	)
 	hwnd := windows.HWND(hwndRaw)
+	if hwnd == 0 {
+		log.Printf("托盘消息窗口创建失败: %v", createErr)
+		close(ready)
+		return
+	}
 
-	hIcon := t.loadIcon()
+	tbName, _ := windows.UTF16PtrFromString("TaskbarCreated")
+	tbMsg, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(tbName)))
+	t.wmTaskbarCreated = uint32(tbMsg)
+	if t.wmTaskbarCreated != 0 {
+		if err := procChangeWindowMessageFilterEx.Find(); err == nil {
+			_, _, _ = procChangeWindowMessageFilterEx.Call(uintptr(hwnd), uintptr(t.wmTaskbarCreated), msgfltAllow, 0)
+		}
+	}
+
+	hIcon := t.loadIcon(windows.Handle(hInst))
 
 	t.mu.Lock()
 	t.hwnd = hwnd
@@ -224,6 +264,15 @@ func (t *Tray) runLoop(ready chan struct{}) {
 }
 
 func (t *Tray) handleMsg(hwnd windows.HWND, uMsg uint32, wParam, lParam uintptr) uintptr {
+	if t.wmTaskbarCreated != 0 && uMsg == t.wmTaskbarCreated {
+		t.mu.Lock()
+		tip := t.tooltip
+		hIcon := t.hIcon
+		t.mu.Unlock()
+		t.addIcon(hwnd, hIcon, tip)
+		return 0
+	}
+
 	switch uMsg {
 	case wmTrayCallback:
 		switch uint32(lParam) {
@@ -329,29 +378,70 @@ func (t *Tray) showContextMenu(hwnd windows.HWND) {
 	_, _, _ = procPostMessageW.Call(uintptr(hwnd), wmNull, 0, 0)
 }
 
-func (t *Tray) loadIcon() windows.Handle {
-	if t.cb.DataDir != "" {
-		_ = os.MkdirAll(t.cb.DataDir, 0o755)
-		icoPath := filepath.Join(t.cb.DataDir, "winkvpn.ico")
-		_ = os.WriteFile(icoPath, BuildIconICO(), 0o644)
-		p, _ := windows.UTF16PtrFromString(icoPath)
+func (t *Tray) loadIcon(hInst windows.Handle) windows.Handle {
+	cxRaw, _, _ := procGetSystemMetrics.Call(smCxSmIcon)
+	cyRaw, _, _ := procGetSystemMetrics.Call(smCySmIcon)
+	cx, cy := int32(cxRaw), int32(cyRaw)
+	if cx <= 0 || cy <= 0 {
+		cx, cy = 16, 16
+	}
+
+	// 1. Load embedded PE icon resource ID 1 directly (zero disk I/O).
+	if hInst != 0 {
 		h, _, _ := procLoadImageW.Call(
-			0,
-			uintptr(unsafe.Pointer(p)),
+			uintptr(hInst),
+			1,
 			imageIcon,
-			32, 32,
-			lrLoadFromFile,
+			uintptr(cx), uintptr(cy),
+			lrDefaultColor,
 		)
 		if h != 0 {
 			return windows.Handle(h)
 		}
 	}
+
+	// 2. Fallback to writing winkvpn.ico to DataDir and loading from file.
+	if t.cb.DataDir != "" {
+		_ = os.MkdirAll(t.cb.DataDir, 0o755)
+		icoPath := filepath.Join(t.cb.DataDir, "winkvpn.ico")
+		if err := os.WriteFile(icoPath, BuildIconICO(), 0o644); err == nil {
+			p, _ := windows.UTF16PtrFromString(icoPath)
+			h, _, _ := procLoadImageW.Call(
+				0,
+				uintptr(unsafe.Pointer(p)),
+				imageIcon,
+				uintptr(cx), uintptr(cy),
+				lrLoadFromFile,
+			)
+			if h != 0 {
+				return windows.Handle(h)
+			}
+		}
+	}
+
+	// 3. Final fallback to default Windows application icon so HIcon is never 0.
+	h, _, err := procLoadIconW.Call(0, idiApplication)
+	if h != 0 {
+		log.Printf("托盘自定义图标加载失败，已回退至系统默认图标")
+		return windows.Handle(h)
+	}
+	log.Printf("托盘图标加载失败: %v", err)
 	return 0
 }
 
 func (t *Tray) addIcon(hwnd windows.HWND, hIcon windows.Handle, tip string) {
 	nid := makeNID(hwnd, hIcon, tip)
-	_, _, _ = procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+	var lastErr error
+	for i := 0; i < 5; i++ {
+		ret, _, err := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+		if ret != 0 {
+			log.Printf("系统托盘图标已注册 (attempt=%d)", i+1)
+			return
+		}
+		lastErr = err
+		time.Sleep(250 * time.Millisecond)
+	}
+	log.Printf("系统托盘图标注册失败: %v", lastErr)
 }
 
 func (t *Tray) modifyIcon(hwnd windows.HWND, hIcon windows.Handle, tip string) {

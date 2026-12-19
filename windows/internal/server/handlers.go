@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -150,9 +149,42 @@ func (c *Controller) Handler() http.Handler {
 			return
 		}
 		st := c.store.Get()
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		var curNode *sub.Node
+		for i := range st.Nodes {
+			if st.Nodes[i].Tag == st.SelectedTag {
+				curNode = &st.Nodes[i]
+				break
+			}
+		}
+		if curNode != nil && !curNode.SupportsUDP {
+			nat := stun.NATResult{
+				NATType:     "NAT F",
+				Label:       "仅支持 TCP",
+				SupportsUDP: false,
+				Detail:      fmt.Sprintf("当前节点「%s」为 %s 协议，不支持 UDP 转发；请切换到「联机 UDP」列表中的 TUIC / Hysteria2 / VLESS 等节点", curNode.Tag, strings.ToUpper(curNode.Type)),
+			}
+			c.mu.Lock()
+			c.lastNAT = &nat
+			c.mu.Unlock()
+			writeJSON(w, http.StatusOK, c.Status())
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 		nat := stun.TestViaSOCKS5(ctx, fmt.Sprintf("127.0.0.1:%d", st.ProxyPort), nil)
+		if !nat.SupportsUDP && st.SelectedTag != "" {
+			dctx, dcancel := context.WithTimeout(r.Context(), 4*time.Second)
+			delay, derr := c.runner.TestDelay(dctx, st.SelectedTag)
+			dcancel()
+			if derr != nil {
+				nat.Label = "节点无法连通"
+				nat.Detail = "当前节点 TCP 与 UDP 均超时（节点可能已离线或被阻断），建议先点「批量测速」切换延迟正常的 UDP 节点"
+			} else {
+				nat.Label = "节点不支持 UDP"
+				nat.Detail = fmt.Sprintf("当前节点 TCP 可通 (%dms)，但上游未开放 UDP 转发或 STUN 无响应，建议更换其他 UDP 节点", delay)
+			}
+		}
 		c.mu.Lock()
 		c.lastNAT = &nat
 		c.mu.Unlock()
@@ -214,7 +246,7 @@ func (c *Controller) Handler() http.Handler {
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 			return
 		}
-		if err := gateway.RelaunchAsAdmin(""); err != nil {
+		if err := gateway.RelaunchAsAdmin("--wait-port"); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -224,7 +256,24 @@ func (c *Controller) Handler() http.Handler {
 			if c.onExit != nil {
 				c.onExit()
 			}
-			os.Exit(0)
+		}()
+	})
+
+	mux.HandleFunc("/api/exit", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if !isLoopbackClient(r.RemoteAddr) {
+			writeErr(w, http.StatusForbidden, "仅允许本机控制台退出后台进程")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		go func() {
+			time.Sleep(120 * time.Millisecond)
+			if c.onExit != nil {
+				c.onExit()
+			}
 		}()
 	})
 
@@ -266,6 +315,15 @@ func lanOnlyMiddleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isLoopbackClient(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(strings.TrimSpace(host))
+	return ip != nil && ip.IsLoopback()
 }
 
 func isLANClient(remoteAddr string) bool {

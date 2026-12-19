@@ -12,9 +12,20 @@ import (
 
 // Open opens a clean, minimalist standalone app window (Edge/Chrome --app mode)
 // without toolbars or tabs, falling back to the default browser if needed.
-func Open(port int) error {
+func Open(port int, dataDir string) error {
 	targetURL := fmt.Sprintf("http://127.0.0.1:%d", port)
-	appArg := "--app=" + targetURL
+	args := []string{
+		"--app=" + targetURL,
+		"--window-size=1180,640",
+		"--no-first-run",
+		"--no-default-browser-check",
+	}
+	if dataDir != "" {
+		profileDir := filepath.Join(dataDir, "ui-profile")
+		if err := os.MkdirAll(profileDir, 0o755); err == nil {
+			args = append(args, "--user-data-dir="+profileDir)
+		}
+	}
 
 	candidates := []string{
 		filepath.Join(os.Getenv("ProgramFiles(x86)"), "Microsoft", "Edge", "Application", "msedge.exe"),
@@ -30,7 +41,7 @@ func Open(port int) error {
 			continue
 		}
 		if _, err := os.Stat(bin); err == nil {
-			cmd := exec.Command(bin, appArg, "--window-size=980,620")
+			cmd := exec.Command(bin, args...)
 			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 			if err := cmd.Start(); err == nil {
 				return nil
