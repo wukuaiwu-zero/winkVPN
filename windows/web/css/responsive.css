@@ -1,0 +1,160 @@
+/* ===== Mobile LAN Responsive Layout (<760px) ===== */
+@media (max-width: 759px) {
+  body {
+    overflow-x: hidden;
+  }
+
+  .app {
+    padding: 12px 14px 28px;
+    gap: 12px;
+    min-height: 100vh;
+    width: 100%;
+    overflow-x: hidden;
+  }
+
+  .topbar {
+    height: auto;
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      "brand actions"
+      "nav nav";
+    gap: 10px;
+  }
+
+  .brand { grid-area: brand; }
+  .topbar-actions { grid-area: actions; }
+  .nav-switch {
+    grid-area: nav;
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .nav-btn { justify-content: center; }
+
+  .brand-meta {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .status-chip {
+    padding: 2px 8px;
+    font-size: 10.5px;
+  }
+
+  .util-btn span {
+    display: none;
+  }
+  .util-btn {
+    padding: 8px;
+  }
+
+  .console-grid,
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .console-cabin,
+  .node-workbench,
+  .card {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .cabin-body {
+    padding: 16px 15px 14px;
+    gap: 12px;
+  }
+
+  .cabin-top {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .cur-node {
+    flex: 1 1 180px;
+  }
+
+  .ignition-btn {
+    min-height: 64px;
+    padding: 11px 13px;
+    gap: 10px;
+  }
+
+  .ignition-text strong {
+    font-size: 15px;
+  }
+
+  .nat-deck {
+    padding: 13px 13px;
+  }
+
+  .nat-value {
+    font-size: 24px;
+  }
+
+  .metrics-row {
+    gap: 7px;
+  }
+
+  .metric-cell {
+    padding: 10px 9px;
+  }
+
+  .metric-val {
+    font-size: 16px;
+  }
+
+  .wb-head {
+    padding: 12px 13px;
+    gap: 8px;
+  }
+
+  .wb-count {
+    display: none;
+  }
+
+  .filter-btn {
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+
+  .action-pill {
+    padding: 6px 10px;
+    font-size: 11.5px;
+  }
+
+  .node-workbench {
+    overflow: visible;
+  }
+  .node-list {
+    overflow: visible;
+    max-height: none;
+    padding: 10px 12px 12px;
+  }
+
+  .node-row {
+    padding: 11px 12px;
+  }
+
+  .latency-pill {
+    min-width: 38px;
+  }
+
+  .qr-layout {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+  .qr-side {
+    width: 100%;
+  }
+
+  .spec-board {
+    grid-template-columns: 1fr;
+  }
+  .spec-item.span-2 {
+    grid-column: span 1;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

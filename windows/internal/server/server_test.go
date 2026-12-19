@@ -52,3 +52,39 @@ func TestServerStatusAndLANGuard(t *testing.T) {
 		t.Fatalf("expected 403 for public IP, got %d", rec3.Code)
 	}
 }
+
+func TestEmbeddedWebAssets(t *testing.T) {
+	tmp := t.TempDir()
+	store, err := storage.NewStore(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl := NewController(store, runner.NewRunner("", tmp), gateway.NewManager(), nil, nil)
+	h := ctrl.Handler()
+
+	paths := []string{
+		"/",
+		"/qr.js",
+		"/css/base.css",
+		"/css/console.css",
+		"/css/workbench.css",
+		"/css/settings.css",
+		"/css/overlays.css",
+		"/css/responsive.css",
+		"/js/core.js",
+		"/js/render.js",
+		"/js/actions.js",
+	}
+	for _, p := range paths {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		req.RemoteAddr = "127.0.0.1:54321"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s: expected 200, got %d", p, rec.Code)
+		}
+		if rec.Body.Len() == 0 {
+			t.Errorf("GET %s: expected non-empty body", p)
+		}
+	}
+}

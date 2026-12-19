@@ -1,0 +1,453 @@
+/* ===== Main Console Grid (Left Dark Cabin + Right Light Node Workbench) ===== */
+.console-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 378px 1fr;
+  gap: 18px;
+  align-items: stretch;
+}
+
+/* ===== Obsidian Switch Console Cabin ===== */
+.console-cabin {
+  background: radial-gradient(circle at 18% 0%, rgba(0, 184, 230, 0.14), transparent 52%),
+              radial-gradient(circle at 92% 0%, rgba(255, 69, 84, 0.11), transparent 45%),
+              var(--cabin);
+  color: var(--cabin-text);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-cabin);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  transition: background 380ms ease;
+}
+
+body.is-boosting .console-cabin {
+  background: radial-gradient(circle at 50% -10%, rgba(16, 208, 136, 0.22), transparent 58%),
+              radial-gradient(circle at 15% 0%, rgba(0, 184, 230, 0.12), transparent 45%),
+              var(--cabin);
+}
+
+.joycon-rail {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 12px 20px 0;
+  flex-shrink: 0;
+}
+
+.joycon-rail span {
+  height: 4px;
+  border-radius: 999px;
+  display: block;
+}
+
+.rail-cyan { background: var(--cyan-bright); }
+.rail-coral { background: var(--coral); }
+
+.cabin-body {
+  flex: 1;
+  min-height: 0;
+  padding: 18px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+/* Top node + mode row inside cabin */
+.cabin-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cur-node {
+  min-width: 0;
+  flex: 1;
+}
+
+.cur-node-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.region-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 7px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: var(--surface-well);
+  color: var(--text-sec);
+  flex-shrink: 0;
+}
+
+.region-badge.dark {
+  background: rgba(255, 255, 255, 0.12);
+  color: #E2E8F0;
+}
+
+.cur-node-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #FFFFFF;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cur-node-proto {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--cabin-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cabin-mode {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+
+.cabin-mode-btn {
+  border: 0;
+  background: transparent;
+  color: var(--cabin-muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.cabin-mode-btn.active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+}
+
+/* Primary Ignition Bar (Replaces 2016 glowing circle orb!) */
+.ignition-btn {
+  width: 100%;
+  min-height: 70px;
+  border: 0;
+  border-radius: 18px;
+  padding: 12px 15px;
+  background: linear-gradient(135deg, #00C6F0 0%, #00A8D6 100%);
+  color: #09131B;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 10px 24px -10px rgba(0, 184, 230, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: transform 160ms var(--ease-spring), box-shadow 220ms ease, background 280ms ease, color 220ms ease;
+}
+
+.ignition-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 14px 28px -10px rgba(0, 184, 230, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.ignition-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.ignition-btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+body.is-boosting .ignition-btn {
+  background: linear-gradient(135deg, #0FB87A 0%, #059669 100%);
+  color: #FFFFFF;
+  box-shadow: 0 10px 26px -10px rgba(5, 150, 105, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.ignition-ico {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  background: rgba(9, 19, 27, 0.14);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+body.is-boosting .ignition-ico {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.ignition-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ignition-text strong {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+
+.ignition-text small {
+  font-size: 11.5px;
+  font-weight: 500;
+  opacity: 0.82;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ignition-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(9, 19, 27, 0.14);
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+body.is-boosting .ignition-pill {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Hero NAT Instrument Deck */
+.nat-deck {
+  border-radius: var(--radius-md);
+  background: var(--cabin-well);
+  border: 1px solid var(--cabin-border);
+  padding: 15px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.nat-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.deck-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cabin-muted);
+  letter-spacing: 0.02em;
+}
+
+.nat-value-row {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.nat-value {
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  color: #FFFFFF;
+  font-variant-numeric: tabular-nums;
+}
+
+.nat-deck.nat-good .nat-value { color: #34E0A1; }
+.nat-deck.nat-warn .nat-value { color: #FBBF24; }
+.nat-deck.nat-bad .nat-value { color: #FF6B78; }
+
+.nat-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(16, 208, 136, 0.16);
+  color: #34E0A1;
+}
+
+.nat-badge[hidden] {
+  display: none !important;
+}
+
+.nat-deck.nat-warn .nat-badge {
+  background: rgba(245, 158, 11, 0.18);
+  color: #FCD34D;
+}
+
+.nat-deck.nat-bad .nat-badge {
+  background: rgba(255, 69, 84, 0.2);
+  color: #FF8791;
+}
+
+.nat-detail {
+  display: block;
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: var(--cabin-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.radar-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 9px 13px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 180ms ease, border-color 180ms ease, transform 140ms var(--ease-out);
+}
+
+.radar-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.radar-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.radar-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* 3-Column Tabular Telemetry Strip */
+.metrics-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.metric-cell {
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 14px;
+  padding: 12px 12px;
+  min-width: 0;
+}
+
+.metric-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cabin-muted);
+  white-space: nowrap;
+}
+
+.dot-cyan, .dot-coral {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.dot-cyan { background: var(--cyan-bright); }
+.dot-coral { background: var(--coral); }
+
+.metric-val-wrap {
+  margin-top: 6px;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+
+.metric-val {
+  font-family: var(--font-mono);
+  font-size: 19px;
+  font-weight: 800;
+  color: #FFFFFF;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.metric-unit {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--cabin-muted);
+}
+
+/* Cabin Footer Strip */
+.cabin-foot {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gw-readout {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gw-label {
+  font-size: 11.5px;
+  color: var(--cabin-muted);
+  white-space: nowrap;
+}
+
+.gw-ip {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: #E2E8F0;
+  background: rgba(255, 255, 255, 0.07);
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cabin-link {
+  border: 0;
+  background: transparent;
+  color: var(--cyan-bright);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 2px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 150ms ease;
+}
+
+.cabin-link:hover {
+  opacity: 0.8;
+}
+

@@ -2,5 +2,5 @@ package web
 
 import "embed"
 
-//go:embed index.html style.css app.js qr.js
+//go:embed index.html qr.js css js
 var Assets embed.FS
