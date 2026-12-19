@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 
 	"winkvpn/core/sub"
@@ -16,6 +17,7 @@ const (
 
 // GatewayOptions configures Windows LAN Gateway + TUN transparent proxy generation for sing-box v1.14.
 type GatewayOptions struct {
+	ConsoleIP    string
 	Nodes        []sub.Node
 	SelectedTag  string
 	Mode         string // "console_only" (default) or "global_rule"
@@ -97,13 +99,28 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 	inbounds = append(inbounds, map[string]any{
 		"type":        "mixed",
 		"tag":         "mixed-in",
-		"listen":      "0.0.0.0",
+		"listen":      "127.0.0.1",
 		"listen_port": opts.ProxyPort,
 	})
 
-	routeRules := []map[string]any{
-		{"action": "sniff"},
+	var routeRules []map[string]any
+	if opts.Mode == ModeConsoleOnly && opts.EnableTUN {
+		ip := net.ParseIP(opts.ConsoleIP).To4()
+		if ip == nil {
+			return nil, errors.New("请先确认 Switch IPv4 地址")
+		}
+		// Bypass other TUN sources before DNS interception. Local mixed-in is used for STUN.
+		routeRules = append(routeRules, map[string]any{
+			"type": "logical",
+			"mode": "and",
+			"rules": []map[string]any{
+				{"inbound": "tun-in"},
+				{"source_ip_cidr": []string{ip.String() + "/32"}, "invert": true},
+			},
+			"outbound": "direct",
+		})
 	}
+	routeRules = append(routeRules, map[string]any{"action": "sniff"})
 	if opts.EnableDNS {
 		routeRules = append(routeRules, map[string]any{
 			"inbound": "dns-in",
@@ -115,15 +132,7 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 		map[string]any{"ip_is_private": true, "outbound": "direct"},
 	)
 
-	if opts.Mode == ModeConsoleOnly && opts.EnableTUN {
-		// Console-only mode: keep Windows PC's own local traffic direct,
-		// while forwarded Switch LAN traffic goes to the selected proxy node.
-		routeRules = append(routeRules, map[string]any{
-			"inbound":        "tun-in",
-			"source_ip_cidr": []string{"172.19.0.1/32"},
-			"outbound":       "direct",
-		})
-	} else {
+	if opts.Mode == ModeGlobalRule {
 		// Global rule mode: bypass obvious Chinese domestic domains, proxy the rest.
 		routeRules = append(routeRules, map[string]any{
 			"domain_suffix": domesticDomainSuffixes(),

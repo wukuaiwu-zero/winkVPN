@@ -1,542 +1,224 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="quantum">
+<html lang="zh-CN">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>WinkVPN · 量子星轨 Switch 加速控制台</title>
-  <link rel="icon" href="/favicon.ico" sizes="any" />
-  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <script>
-    (function () {
-      try {
-        var q = new URLSearchParams(location.search).get("theme");
-        var t = (q === "quantum" || q === "silver" || q === "switch" || q === "kirby") ? q : localStorage.getItem("winkvpn_theme");
-        document.documentElement.dataset.theme = (t === "silver" || t === "switch" || t === "kirby") ? t : "quantum";
-      } catch (e) {
-        document.documentElement.dataset.theme = "quantum";
-      }
-    })();
-  </script>
-  <link rel="stylesheet" href="/css/themes.css" />
-  <link rel="stylesheet" href="/css/themes-extra.css" />
-  <link rel="stylesheet" href="/css/base.css" />
-  <link rel="stylesheet" href="/css/orbital.css" />
-  <link rel="stylesheet" href="/css/console.css" />
-  <link rel="stylesheet" href="/css/workbench.css" />
-  <link rel="stylesheet" href="/css/settings.css" />
-  <link rel="stylesheet" href="/css/overlays.css" />
-  <link rel="stylesheet" href="/css/responsive.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f6fb">
+  <title>WinkVPN · Switch 加速</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/css/themes.css">
+  <link rel="stylesheet" href="/css/themes-extra.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/console.css">
+  <link rel="stylesheet" href="/css/orbital.css">
+  <link rel="stylesheet" href="/css/workbench.css">
+  <link rel="stylesheet" href="/css/settings.css">
+  <link rel="stylesheet" href="/css/overlays.css">
+  <link rel="stylesheet" href="/css/responsive.css">
+  <script src="/js/core.js"></script>
+  <script defer src="/qr.js"></script>
+  <script defer src="/js/visuals.js"></script>
+  <script defer src="/js/render.js"></script>
+  <script defer src="/js/actions.js"></script>
 </head>
 <body>
-  <div class="app">
-    <!-- Top Hardware Bar -->
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-logo" aria-hidden="true">
-          <svg class="logo-quantum" viewBox="0 0 32 32" width="22" height="22" fill="none">
-            <circle cx="16" cy="16" r="11.5" stroke="#6366F1" stroke-width="1.8" stroke-dasharray="18 7" />
-            <circle cx="16" cy="16" r="7.5" stroke="#00D2FF" stroke-width="1.8" />
-            <circle cx="16" cy="16" r="3.2" fill="#00D2FF" />
-            <circle cx="24.5" cy="9.5" r="2" fill="#F59E0B" />
-          </svg>
-          <svg class="logo-silver" viewBox="0 0 32 32" width="22" height="22" fill="none">
-            <circle cx="16" cy="16" r="11.5" stroke="#DCE3EE" stroke-width="2" />
-            <path d="M16 4.5a11.5 11.5 0 0 1 11 8.2" stroke="#0066FF" stroke-width="2.6" stroke-linecap="round" />
-            <path d="M27 16a11 11 0 0 1-14.5 10.4" stroke="#00B4D8" stroke-width="2.4" stroke-linecap="round" />
-            <circle cx="16" cy="16" r="6.8" stroke="#0066FF" stroke-width="1.6" stroke-opacity="0.35" />
-            <circle cx="16" cy="16" r="3.4" fill="#0066FF" />
-          </svg>
-          <svg class="logo-switch" viewBox="0 0 32 32" width="22" height="22" fill="none">
-            <rect x="4" y="4.5" width="10.5" height="23" rx="5.2" fill="#00C3E3" />
-            <circle cx="9.25" cy="12" r="2.15" fill="#FFFFFF" />
-            <circle cx="9.25" cy="19" r="1.25" fill="rgba(255,255,255,0.9)" />
-            <path d="M7.6 19h3.3M9.25 17.35v3.3" stroke="#FFFFFF" stroke-width="1.2" stroke-linecap="round" opacity="0.88" />
-            <rect x="17.5" y="4.5" width="10.5" height="23" rx="5.2" fill="#FF4554" />
-            <path d="M20.3 12.6c.95-1.55 3.1-1.55 4.05 0" stroke="#FFFFFF" stroke-width="2.15" stroke-linecap="round" />
-            <circle cx="22.75" cy="19.5" r="2" fill="#FFFFFF" opacity="0.92" />
-          </svg>
-          <svg class="logo-kirby" viewBox="0 0 32 32" width="22" height="22" fill="none">
-            <circle cx="16" cy="16" r="11.4" stroke="#FFB7D5" stroke-width="1.9" stroke-dasharray="16 6" />
-            <polygon points="16,7.2 18.6,12.8 24.7,13.5 20.1,17.7 21.4,23.8 16,20.7 10.6,23.8 11.9,17.7 7.3,13.5 13.4,12.8" fill="#FFE066" stroke="#FFB7D5" stroke-width="0.9" stroke-linejoin="round" />
-            <circle cx="25.5" cy="8.5" r="1.8" fill="#4DA6FF" />
-            <circle cx="6.8" cy="22.2" r="1.4" fill="#FFF9FA" />
-          </svg>
-        </div>
-        <div class="brand-meta">
-          <h1 class="brand-name">WinkVPN</h1>
-          <span class="status-chip" id="statusPill">
-            <span class="status-dot" id="statusDot"></span>
-            <span id="statusSub">网关待机中</span>
-          </span>
-        </div>
-      </div>
-
-      <nav class="nav-switch" role="tablist" aria-label="视图切换" data-tab-bar>
-        <span class="nav-glider" aria-hidden="true"></span>
-        <button type="button" class="nav-btn active" role="tab" aria-selected="true" data-tab="console">
-          <svg viewBox="0 0 18 18" width="14" height="14" fill="none" aria-hidden="true">
-            <rect x="2.2" y="3.5" width="13.6" height="11" rx="3" stroke="currentColor" stroke-width="1.6"/>
-            <path d="M6.5 9h2.4M7.7 7.8v2.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-            <circle cx="12.2" cy="8.2" r="0.95" fill="currentColor"/>
-            <circle cx="11.2" cy="10.1" r="0.95" fill="currentColor"/>
-          </svg>
-          <span>控制台</span>
-        </button>
-        <button type="button" class="nav-btn" role="tab" aria-selected="false" data-tab="settings">
-          <svg viewBox="0 0 18 18" width="14" height="14" fill="none" aria-hidden="true">
-            <path d="M3 5.5h7m3.2 0H15M3 12.5h2.2m3.2 0H15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-            <circle cx="11.6" cy="5.5" r="1.8" stroke="currentColor" stroke-width="1.5"/>
-            <circle cx="6.8" cy="12.5" r="1.8" stroke="currentColor" stroke-width="1.5"/>
-          </svg>
-          <span>设置</span>
-        </button>
-      </nav>
-
-      <div class="topbar-actions">
-        <button type="button" class="util-btn amber" id="elevateBtn" hidden>
-          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
-            <path d="M8 1.8l5 2v4c0 3.2-2.1 5.6-5 6.5-2.9-.9-5-3.3-5-6.5v-4l5-2z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
-            <path d="M8 5.4v3.4M8 10.7h.01" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
-          </svg>
-          <span>提权运行</span>
-        </button>
-        <button type="button" class="util-btn" id="themeToggleBtn" title="切换界面主题">
-          <i class="theme-swatch-dot" aria-hidden="true"></i>
-          <span id="themeToggleLabel">量子星轨</span>
-        </button>
-        <button type="button" class="util-btn" id="openSwitchGuideBtn">
-          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
-            <rect x="2" y="3.5" width="12" height="9" rx="2.2" stroke="currentColor" stroke-width="1.4"/>
-            <path d="M5.5 6.5v3M4 8h3M10.5 7.2h.01M12 8.7h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-          </svg>
-          <span>配网</span>
-        </button>
-        <button type="button" class="util-btn" id="openRemoteQrBtn">
-          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
-            <rect x="2.2" y="2.2" width="4.4" height="4.4" rx="1" stroke="currentColor" stroke-width="1.35"/>
-            <rect x="9.4" y="2.2" width="4.4" height="4.4" rx="1" stroke="currentColor" stroke-width="1.35"/>
-            <rect x="2.2" y="9.4" width="4.4" height="4.4" rx="1" stroke="currentColor" stroke-width="1.35"/>
-            <path d="M9.6 9.6h1.6v1.6H9.6zM12.4 9.6H14v4.2h-4.2v-1.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-          <span>遥控</span>
-        </button>
-        <button type="button" class="util-btn exit-btn" id="exitAppBtn" title="完全退出 WinkVPN 后台进程">
-          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
-            <path d="M8 2.2v4.8" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
-            <path d="M4.6 4.4a5.1 5.1 0 1 0 6.8 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-          </svg>
-          <span>退出</span>
-        </button>
-      </div>
-    </header>
-
-    <!-- Main View: Console (Landscape 2-column workbench) -->
-    <main class="panel active" id="panel-console" role="tabpanel">
-      <div class="console-grid">
-        <!-- Left: Quantum Orbital Command Cabin -->
-        <section class="console-cabin" aria-label="Switch 网关主控舱">
-          <div class="joycon-rail" aria-hidden="true">
-            <span class="rail-cyan"></span>
-            <span class="rail-coral"></span>
-          </div>
-
-          <div class="cabin-body">
-            <!-- Active Node & Mode Row -->
-            <div class="cabin-top">
-              <div class="cur-node">
-                <div class="cur-node-line">
-                  <span class="region-badge dark" id="curRegionBadge">--</span>
-                  <span class="cur-node-name" id="curNodeName">未选择节点</span>
-                </div>
-                <div class="cur-node-proto" id="curNodeProto">在右侧列表中选择 UDP 游戏节点</div>
-              </div>
-              <div class="cabin-mode" role="group" aria-label="分流模式" data-mode-group>
-                <button type="button" class="cabin-mode-btn active" data-mode="console_only">仅 Switch</button>
-                <button type="button" class="cabin-mode-btn" data-mode="global_rule">全局</button>
-              </div>
-            </div>
-
-            <!-- Center Quantum Orbital Dial + Primary Pill Action -->
-            <div class="orbital-stage">
-              <div class="orbital-dial" id="orbitalDial">
-                <svg class="orbital-svg" viewBox="0 0 148 148" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="orbGradA" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" style="stop-color: var(--orb-ring-a)" />
-                      <stop offset="100%" style="stop-color: var(--orb-ring-b)" />
-                    </linearGradient>
-                  </defs>
-                  <!-- Static guide tracks -->
-                  <circle cx="74" cy="74" r="68" fill="none" stroke="var(--orb-track)" stroke-width="1" stroke-dasharray="2 5" />
-                  <circle cx="74" cy="74" r="57" fill="none" stroke="var(--orb-track)" stroke-width="1" />
-                  <!-- Surge burst ring -->
-                  <circle class="orbital-surge" cx="74" cy="74" r="56" fill="none" stroke="var(--orb-ring-b)" stroke-width="3" />
-                  <!-- Outer counter-rotating ring -->
-                  <g class="ring-outer">
-                    <circle cx="74" cy="74" r="66" fill="none" stroke="url(#orbGradA)" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="68 92 28 226" />
-                    <circle cx="74" cy="8" r="3.1" fill="var(--orb-ring-b)" />
-                    <circle cx="140" cy="74" r="2.1" fill="var(--orb-gold)" />
-                  </g>
-                  <!-- Mid counter-rotating ring -->
-                  <g class="ring-mid">
-                    <circle cx="74" cy="74" r="57" fill="none" stroke="var(--orb-ring-a)" stroke-width="2" stroke-linecap="round" stroke-dasharray="52 78 18 210" opacity="0.85" />
-                    <circle cx="17" cy="74" r="2.5" fill="var(--orb-ring-a)" />
-                    <circle cx="74" cy="131" r="2.2" fill="var(--orb-ring-b)" />
-                  </g>
-                  <!-- Inner orbital accent -->
-                  <g class="ring-inner">
-                    <circle cx="74" cy="74" r="50" fill="none" stroke="var(--orb-ring-b)" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="26 60 12 216" opacity="0.7" />
-                    <circle cx="74" cy="24" r="1.8" fill="var(--orb-gold)" />
-                  </g>
-                  <!-- Kirby constellation sparkles -->
-                  <g class="kirby-stars">
-                    <path d="M129 22l1.6 4.2 4.2 1.6-4.2 1.6-1.6 4.2-1.6-4.2-4.2-1.6 4.2-1.6z" fill="#FFE066" />
-                    <path d="M18 112l1.2 3.1 3.1 1.2-3.1 1.2-1.2 3.1-1.2-3.1-3.1-1.2 3.1-1.2z" fill="#FFB7D5" />
-                    <path d="M21 26l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z" fill="#4DA6FF" />
-                  </g>
-                </svg>
-
-                <div class="orbital-core">
-                  <svg class="kirby-core-star" viewBox="0 0 20 20" width="13" height="13" aria-hidden="true">
-                    <polygon points="10,1.6 12.4,6.9 18.2,7.5 13.8,11.4 15.1,17.2 10,14.2 4.9,17.2 6.2,11.4 1.8,7.5 7.6,6.9" fill="#FFE066" />
-                    <circle cx="8.6" cy="8.2" r="1.2" fill="#FFF9FA" opacity="0.85" />
-                  </svg>
-                  <span class="orbital-state" id="orbitalState">网关待机</span>
-                  <strong class="orbital-timer" id="orbitalTimer">READY</strong>
-                  <span class="orbital-sub" id="orbitalSub">-- ms · 未测</span>
-                </div>
-              </div>
-
-              <button type="button" class="orbital-boost-btn" id="boostBtn" aria-pressed="false">
-                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true">
-                  <path d="M10 2.6v6.2" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
-                  <path d="M5.6 5.5a6.5 6.5 0 1 0 8.8 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                </svg>
-                <span class="boost-title" id="boostTitle">开启 Switch 加速</span>
-                <span class="boost-pill" id="boostPill">启动</span>
-              </button>
-            </div>
-
-            <!-- Unified NAT + Telemetry + Live Bezier Waveform Card -->
-            <div class="telemetry-card" id="natDeck">
-              <div class="tel-head">
-                <div class="nat-info">
-                  <div class="nat-value-row">
-                    <strong class="nat-value" id="natValue">未检测</strong>
-                    <span class="nat-badge" id="natBadge" hidden>可联机</span>
-                  </div>
-                  <span class="nat-detail" id="natDetail">开启加速后点击右侧检测 UDP 穿透</span>
-                </div>
-                <button type="button" class="radar-btn" id="testNatBtn">
-                  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true">
-                    <circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.45" opacity="0.55"/>
-                    <circle cx="8" cy="8" r="2.2" fill="currentColor"/>
-                  </svg>
-                  <span>测 NAT</span>
-                </button>
-              </div>
-
-              <div class="tel-metrics">
-                <div class="tel-cell">
-                  <span class="tel-label">UDP 延迟</span>
-                  <div class="tel-val-wrap">
-                    <strong class="tel-val" id="metricLatency">--</strong>
-                    <span class="tel-unit" id="metricLatencyUnit">ms</span>
-                  </div>
-                </div>
-                <div class="tel-cell">
-                  <span class="tel-label"><i class="dot-cyan"></i>实时下载</span>
-                  <div class="tel-val-wrap">
-                    <strong class="tel-val" id="metricDown">0</strong>
-                    <span class="tel-unit" id="metricDownUnit">B/s</span>
-                  </div>
-                </div>
-                <div class="tel-cell">
-                  <span class="tel-label"><i class="dot-coral"></i>实时上传</span>
-                  <div class="tel-val-wrap">
-                    <strong class="tel-val" id="metricUp">0</strong>
-                    <span class="tel-unit" id="metricUpUnit">B/s</span>
-                  </div>
-                </div>
-              </div>
-
-              <div class="wave-box" aria-label="实时流量脉冲波形">
-                <span class="wave-caption" id="waveCaption">SIGNAL PULSE · 实时</span>
-                <svg class="wave-svg" viewBox="0 0 320 46" preserveAspectRatio="none" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="waveLineGrad" x1="0" y1="0" x2="1" y2="0">
-                      <stop offset="0%" style="stop-color: var(--wave-stroke-b)" />
-                      <stop offset="100%" style="stop-color: var(--wave-stroke-a)" />
-                    </linearGradient>
-                    <linearGradient id="waveAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" style="stop-color: var(--wave-stroke-a); stop-opacity: 0.32" />
-                      <stop offset="100%" style="stop-color: var(--wave-stroke-b); stop-opacity: 0" />
-                    </linearGradient>
-                  </defs>
-                  <line x1="0" y1="16" x2="320" y2="16" stroke="var(--wave-grid)" stroke-width="1" stroke-dasharray="3 4" />
-                  <line x1="0" y1="31" x2="320" y2="31" stroke="var(--wave-grid)" stroke-width="1" stroke-dasharray="3 4" />
-                  <path id="waveArea" d="M0,38 L320,38 L320,46 L0,46 Z" fill="url(#waveAreaGrad)" />
-                  <path id="waveLine" d="M0,38 L320,38" fill="none" stroke="url(#waveLineGrad)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-                  <circle id="waveDot" cx="316" cy="38" r="3" fill="var(--wave-stroke-a)" />
-                </svg>
-              </div>
-            </div>
-
-            <!-- Cabin Footer Strip -->
-            <div class="cabin-foot">
-              <div class="gw-readout">
-                <span class="gw-label">Switch 网关</span>
-                <code class="gw-ip" id="cabinGatewayIp">--</code>
-              </div>
-              <button type="button" class="cabin-link" id="cabinGuideLink">配网参数 →</button>
-            </div>
-          </div>
-        </section>
-
-        <!-- Right: Node Workbench -->
-        <section class="node-workbench" aria-label="节点列表">
-          <div class="wb-head">
-            <div class="wb-left">
-              <div class="filter-switch" data-filter-bar>
-                <span class="filter-glider" aria-hidden="true"></span>
-                <button type="button" class="filter-btn active" data-filter="gaming">联机 UDP</button>
-                <button type="button" class="filter-btn" data-filter="all">全部节点</button>
-              </div>
-              <span class="wb-count" id="nodeCountText">0 个节点</span>
-            </div>
-            <button type="button" class="action-pill" id="testAllBtn">
-              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
-                <path d="M9 1.8L3.8 8.7h4l-1 5.5 5.4-6.9H8.1L9 1.8z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-              </svg>
-              <span>批量测速</span>
-            </button>
-          </div>
-          <div class="node-list" id="nodeList" role="listbox" aria-label="可用代理节点">
-            <div class="empty-state">暂无节点，请先在「设置」中填入订阅链接并更新。</div>
-          </div>
-        </section>
-      </div>
-    </main>
-
-    <!-- Secondary View: Settings -->
-    <section class="panel" id="panel-settings" role="tabpanel">
-      <div class="settings-grid">
-        <div class="settings-col">
-          <!-- Subscription Card -->
-          <div class="card">
-            <div class="card-head">
-              <h2>订阅配置</h2>
-              <span class="card-meta" id="subMeta">尚未拉取</span>
-            </div>
-            <label class="field-label" for="subUrlInput">Clash / sing-box 订阅链接</label>
-            <input type="url" id="subUrlInput" class="text-input" placeholder="https://example.com/sub/..." autocomplete="off" spellcheck="false" />
-            <button type="button" class="solid-btn" id="saveSubBtn">保存并更新订阅</button>
-          </div>
-
-          <!-- Routing, Theme & System Card -->
-          <div class="card">
-            <div class="card-head">
-              <h2>外观、加速与系统行为</h2>
-            </div>
-
-            <div class="setting-row">
-              <div class="setting-info">
-                <strong>分流模式</strong>
-                <small>仅 Switch 时电脑直连，不占用本机带宽</small>
-              </div>
-              <div class="seg-mini" data-mode-group>
-                <button type="button" class="seg-mini-btn active" data-mode="console_only">仅 Switch</button>
-                <button type="button" class="seg-mini-btn" data-mode="global_rule">全局规则</button>
-              </div>
-            </div>
-
-            <div class="setting-row" id="autoStartRow">
-              <div class="setting-info">
-                <strong>开机静默自启</strong>
-                <small>常驻托盘不弹窗，避免和 Switch 抢显示器</small>
-              </div>
-              <label class="switch-ctrl" aria-label="开机静默自启">
-                <input type="checkbox" id="autoStartToggle" />
-                <span class="switch-track"><span class="switch-thumb"></span></span>
-              </label>
-            </div>
-
-            <div class="theme-block">
-              <div class="theme-block-label">
-                <strong>界面主题</strong>
-                <small>即时切换 · 自动记忆</small>
-              </div>
-              <div class="theme-picker" role="group" aria-label="选择界面主题">
-                <button type="button" class="theme-card active" data-theme-choice="quantum">
-                  <span class="theme-dots" aria-hidden="true">
-                    <i style="background:#0B0D13"></i><i style="background:#6366F1"></i><i style="background:#00D2FF"></i>
-                  </span>
-                  <strong>量子星轨</strong>
-                  <small>深邃暗色 · 霓虹星轨</small>
-                </button>
-                <button type="button" class="theme-card" data-theme-choice="silver">
-                  <span class="theme-dots" aria-hidden="true">
-                    <i style="background:#F4F6FA"></i><i style="background:#0066FF"></i><i style="background:#00B4D8"></i>
-                  </span>
-                  <strong>银白极昼</strong>
-                  <small>纯白磨砂 · 钴蓝流体</small>
-                </button>
-                <button type="button" class="theme-card" data-theme-choice="switch">
-                  <span class="theme-dots" aria-hidden="true">
-                    <i style="background:#F2F1EE"></i><i style="background:#00B8E6"></i><i style="background:#FF4554"></i>
-                  </span>
-                  <strong>Switch OLED</strong>
-                  <small>暖陶瓷 · 双色灯轨</small>
-                </button>
-                <button type="button" class="theme-card" data-theme-choice="kirby">
-                  <span class="theme-dots" aria-hidden="true">
-                    <i style="background:#161224"></i><i style="background:#FFB7D5"></i><i style="background:#FFE066"></i>
-                  </span>
-                  <strong>星之卡比</strong>
-                  <small>梦幻星空 · 星星飞驰</small>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Remote PC Power Card (Shown ONLY on LAN mobile browser) -->
-          <div class="card power-card" id="powerCard" hidden>
-            <div class="card-head">
-              <h2>台式机远程电源</h2>
-              <span class="pill-tag coral">免切屏遥控</span>
-            </div>
-            <div class="power-grid">
-              <button type="button" class="power-btn" id="sleepBtn">立即休眠</button>
-              <button type="button" class="power-btn danger" id="shutdownBtn">60秒后关机</button>
-              <button type="button" class="power-btn" id="cancelShutdownBtn">取消关机</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Right: Full-height Log Console -->
-        <div class="card log-card">
-          <div class="card-head">
-            <div class="log-head-left">
-              <h2>内核运行日志</h2>
-              <span class="pill-tag">sing-box</span>
-            </div>
-            <div class="head-actions">
-              <button type="button" class="ghost-btn" id="copyLogsBtn">复制</button>
-              <button type="button" class="ghost-btn" id="refreshLogsBtn">刷新</button>
-            </div>
-          </div>
-          <pre class="log-box" id="logBox">暂无日志</pre>
-        </div>
-      </div>
-    </section>
+<header>
+  <div class="wrap bar">
+    <h1><svg width="33" height="32" viewBox="0 0 32 30" fill="none" aria-hidden="true"><path d="M3 6l5.8 18L16 10l5.8 14L29 6" stroke="currentColor" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="21" cy="5.8" r="2.8" fill="var(--right)"/></svg>WinkVPN</h1>
+    <span id="host">正在连接</span>
+    <button data-open="remote" class="local" aria-label="手机遥控"><i data-icon="phone"></i><span>手机遥控</span></button>
+    <button data-open="guide" aria-label="配网教程"><i data-icon="book"></i><span>配网教程</span></button>
+    <button data-open="themes" aria-label="切换主题"><i data-icon="palette"></i><span>主题</span></button>
+    <button data-open="settings" aria-label="设置"><i data-icon="settings"></i></button>
   </div>
-
-  <!-- Modal 1: Switch Manual Setup Guide -->
-  <dialog id="switchGuideDialog" class="modal-dialog modal-wide" closedby="any" aria-labelledby="switchGuideTitle">
-    <div class="modal-head">
-      <div>
-        <h2 id="switchGuideTitle">Switch 网络填写参数</h2>
-        <p class="modal-sub">照着用 Joy-Con 在 Switch 上填一次即可，之后无需改动。</p>
-      </div>
-      <button type="button" class="icon-close" data-close-dialog="switchGuideDialog" aria-label="关闭">
-        <svg viewBox="0 0 16 16" width="14" height="14" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      </button>
+</header>
+<main class="wrap">
+  <nav aria-label="使用场景">
+    <button data-scene="download" aria-pressed="true"><i data-icon="download"></i>下载与更新</button>
+    <button data-scene="game" aria-pressed="false"><i data-icon="game"></i>游戏联机</button>
+    <button class="diagnose" data-open="diagnosis"><i data-icon="pulse"></i>连接诊断</button>
+  </nav>
+  <div id="notice" role="status" hidden></div>
+  <section class="hero">
+    <svg class="art" viewBox="0 0 440 252" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="sky" x1="0" y1="0" x2=".22" y2="1"><stop stop-color="#464bcc"/><stop offset=".45" stop-color="#a29afa"/><stop offset="1" stop-color="#ffcfb5"/></linearGradient>
+            <linearGradient id="shell" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#44465b"/><stop offset=".45" stop-color="#272b3c"/><stop offset="1" stop-color="#131527"/></linearGradient>
+            <linearGradient id="side" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#555a71"/><stop offset=".6" stop-color="#323548"/><stop offset="1" stop-color="#22263b"/></linearGradient>
+            <clipPath id="glass"><rect x="66" y="13" width="216" height="122" rx="5"/></clipPath>
+            <g id="stick"><circle r="14" cy="2" fill="#101122"/><circle r="12" fill="url(#side)" stroke="#747590"/><circle r="8.6" stroke="#232436" stroke-width="2"/></g>
+            <g id="key"><circle r="5.2" cy="1" fill="#101122"/><circle r="4.7" fill="url(#shell)" stroke="#6b6b82" stroke-width=".7"/></g>
+            <g id="pad"><use href="#key" x="-11"/><use href="#key" x="11"/><use href="#key" y="-11"/><use href="#key" y="11"/></g>
+          </defs>
+          <circle cx="236" cy="127" r="185" stroke="#fff" opacity=".13"/>
+          <circle cx="236" cy="127" r="155" fill="#fff" opacity=".065"/>
+          <g transform="translate(47 55) rotate(-8 174 74)" style="filter:drop-shadow(1px 17px 12px #07084266)">
+            <rect y="5" width="348" height="148" rx="37" fill="#111426"/>
+            <rect width="348" height="148" rx="37" fill="url(#side)" stroke="#999bb5" stroke-width="1.3"/>
+            <rect x="49" width="250" height="148" rx="3" fill="#10111b" stroke="#6e7189"/>
+            <path d="M48 6v136" stroke="var(--left)" stroke-width="3"/>
+            <path d="M300 6v136" stroke="var(--right)" stroke-width="3"/>
+            <g clip-path="url(#glass)">
+              <g class="fuji"><rect x="66" y="13" width="216" height="122" fill="url(#sky)"/>
+              <circle cx="214" cy="67" r="29" fill="#ff916d"/>
+              <path d="M60 103l52-20 35-29 12-2 26 25 68 19 39 34H60" fill="#565ab2"/>
+              <path d="M123 74l24-20 12-2 24 23-18-8 1 5-13-9-11 10 2-7z" fill="#ffe4df"/>
+              <path d="M61 96Q97 76 153 98T293 78V140H60" fill="#454b97"/>
+              <path d="M66 97h216v38H66z" fill="#878cd7"/>
+              <path d="M180 99h49m-36 4h34m-40 5h26m-12 6h24m-41 7h33" stroke="#f2beae" stroke-width="2"/>
+              <path d="M60 84l48 17 27 4-11 5 61 25H59m230-52-40 12-15 11 34 5-16 6-24 18h65" fill="#242959"/>
+              <path d="M91 39h45m-29-4h35m70 8h49m-23 4h34" stroke="#fff" stroke-linecap="round" opacity=".45" stroke-width="2"/>
+              </g>
+              <g class="scene zelda" transform="translate(66 13)">
+                <rect width="216" height="122" fill="#8bdfcc"/>
+                <circle cx="128" cy="49" r="43" fill="#ffefaf"/>
+                <path d="M0 49L32 20 70 53 91 42 120 69 162 33 216 55V122H0" fill="#53ad9b"/>
+                <path d="M0 43L39 61 80 56 111 77 169 58 188 41 216 34V122H0" fill="#248782"/>
+                <path d="M0 63L53 77 96 70 152 81 216 53V122H0" fill="#14555b"/>
+                <path d="M0 93L45 83 86 89 124 78 156 94 216 80V122H0" fill="#09383d"/>
+                <path d="M0 17h45m-23 5h40m104 2h60m-48-6h20" stroke="#fffde0" stroke-width="2"/>
+                <g transform="translate(119 57)" fill="#fbc954" stroke="#fffad2" stroke-width="1.5">
+                  <path d="M0-34L-17-5H17Z M-18-3L-35 26H-1Z M18-3L1 26H35Z"/>
+                </g>
+                <path d="M0 0h15l-6 27 4 8-7 13 19 50-25 18m216-116h-22l6 24-8 16 9 15-24 56 39 10" fill="#133d38"/>
+                <path d="M0 122V93L38 85 55 100 90 96 135 110 167 94 216 88V122" fill="#389973"/>
+                <path d="M0 107L31 95 78 114 154 116 216 95V122H0" fill="#14483c"/>
+                <path d="M46 72l3-5 3 5-3 5zm131-23 3-5 3 5-3 5zm-12 46 2-5 2 5-2 5z" fill="#ffec89"/>
+              </g>
+              <g class="scene pika" transform="translate(66 13)">
+                <rect width="216" height="122" fill="#ffba22"/>
+                <circle cx="108" cy="57" r="84" fill="#ffdf42"/>
+                <path d="M26 3L4 64h20L9 110l43-62H32l24-45m142 8-28 55h20l-20 51 46-63h-18l18-43" fill="#fff4aa"/>
+                <g fill="#ffdf39" stroke="#502d23" stroke-width="2.7" stroke-linejoin="round">
+                  <path d="M69 53Q36 34 33 3Q59 7 85 41M140 43Q161 9 192 7Q182 33 151 57"/>
+                  <path d="M65 48Q105 20 150 47Q164 57 164 77Q186 113 142 123H71Q35 112 51 78Q50 61 65 48Z"/>
+                </g>
+                <path d="M33 3Q34 18 45 31L58 14Q44 5 33 3M192 7Q179 8 163 18L178 32Q187 21 192 7" fill="#35292a"/>
+                <g fill="#392323"><circle cx="78" cy="74" r="9"/><circle cx="138" cy="74" r="9"/><path d="M104 82h8l-4 4Z"/></g>
+                <g fill="white"><circle cx="81" cy="71" r="3.5"/><circle cx="135" cy="71" r="3.5"/></g>
+                <g fill="#fa4528"><circle cx="61" cy="94" r="11"/><circle cx="155" cy="94" r="11"/></g>
+                <path d="M97 94Q102 98 108 92Q113 98 119 94" stroke="#502d23" stroke-width="2.5" stroke-linecap="round"/>
+              </g>
+              <g class="scene kirby" transform="translate(66 13)">
+                <rect width="216" height="122" fill="#9573e2"/>
+                <circle cx="108" cy="50" r="86" fill="#c79afa"/>
+                <path d="M0 81Q19 65 34 88Q58 79 64 103H154Q158 84 179 87Q192 65 216 75V122H0" fill="#ffe2ff"/>
+                <g fill="#ffe771" stroke="#fff5a7" stroke-width="2" stroke-linejoin="round">
+                  <path id="star" d="M30 11l5 10 12 2-9 8 2 12-10-6-10 6 2-12-9-8 12-2Z"/>
+                  <use href="#star" x="152" y="20"/>
+                  <path d="M103 62L130 83 177 78 154 111 162 141H48L62 107 37 86 83 84Z"/>
+                </g>
+                <g transform="rotate(11 104 57)" stroke="#9c3268" stroke-width="2.5">
+                  <ellipse cx="84" cy="92" rx="21" ry="13" fill="#ee3272"/>
+                  <ellipse cx="131" cy="86" rx="22" ry="14" fill="#ef3072"/>
+                  <circle cx="105" cy="55" r="41" fill="#ffaecf"/>
+                  <path d="M73 41C49 14 38 54 66 65M139 43C172 28 167 71 144 70" fill="#ffaecf"/>
+                </g>
+                <g transform="rotate(11 104 57)">
+                  <ellipse cx="91" cy="48" rx="5" ry="13" fill="#27235c"/><ellipse cx="113" cy="48" rx="5" ry="13" fill="#27235c"/>
+                  <g fill="white"><ellipse cx="91" cy="42" rx="2.7" ry="5"/><ellipse cx="113" cy="42" rx="2.7" ry="5"/></g>
+                  <g fill="#ff6e9f"><ellipse cx="78" cy="60" rx="8" ry="4"/><ellipse cx="126" cy="60" rx="8" ry="4"/></g>
+                  <path d="M95 62Q102 59 109 62Q106 82 95 62" fill="#931949"/><ellipse cx="103" cy="68" rx="4" ry="2.7" fill="#ff5577"/>
+                </g>
+              </g>
+            </g>
+            <circle cx="24" cy="46" r="15.5" fill="var(--left)"/><use href="#stick" x="24" y="45"/>
+            <use href="#pad" x="24" y="91"/><use href="#pad" x="324" y="46"/>
+            <circle cx="324" cy="92" r="15.5" fill="var(--right)"/><use href="#stick" x="324" y="91"/>
+            <path d="M31 16h10m266 0h10m-5-5v10" stroke="#141524" stroke-width="3"/>
+            <rect x="30" y="117" width="9" height="9" rx="2" fill="#171829"/>
+            <circle cx="313" cy="121" r="5.5" stroke="#84869b" stroke-width="2" fill="#151621"/>
+          </g>
+        </svg>
+    <div class="copy">
+      <div id="device">Nintendo Switch 2</div>
+      <h2 id="headline">正在连接</h2>
+      <p id="subtitle"></p>
+      <button id="boost" disabled><i data-icon="power"></i><span>开启加速</span></button>
     </div>
-
-    <div class="joycon-rail modal-rail" aria-hidden="true">
-      <span class="rail-cyan"></span>
-      <span class="rail-coral"></span>
+  </section>
+  <section class="panel">
+    <div class="tools">
+      <h3>节点线路</h3><small id="count"></small>
+      <label class="search"><i data-icon="search"></i><input type="search" id="search" placeholder="搜索节点" aria-label="搜索节点或协议"></label>
+      <button id="batch"><i data-icon="refresh"></i><span>批量测延迟</span></button>
     </div>
-
-    <div class="spec-board">
-      <div class="spec-item highlight">
-        <span class="spec-label">IP 地址</span>
-        <strong class="spec-val" id="ipVal">--</strong>
-      </div>
-      <div class="spec-item">
-        <span class="spec-label">子网掩码</span>
-        <strong class="spec-val" id="maskVal">255.255.255.0</strong>
-      </div>
-      <div class="spec-item highlight">
-        <span class="spec-label">网关（台式机 IP）</span>
-        <strong class="spec-val" id="gwVal">--</strong>
-      </div>
-      <div class="spec-item highlight">
-        <span class="spec-label">首选 DNS</span>
-        <strong class="spec-val" id="dns1Val">--</strong>
-      </div>
-      <div class="spec-item span-2">
-        <span class="spec-label">备用 DNS</span>
-        <strong class="spec-val" id="dns2Val">223.5.5.5</strong>
-      </div>
+    <div class="columns">
+      <button data-sort="default">节点名称</button><span>协议</span>
+      <button data-sort="quality"></button><button data-sort="delay"></button>
     </div>
-
-    <ol class="guide-steps">
-      <li><span>1</span>打开 Switch <strong>系统设置 → 互联网 → 互联网设置</strong>，选择当前网络并点「更改设置」</li>
-      <li><span>2</span>将 <strong>IP 地址设置</strong> 与 <strong>DNS 设置</strong> 均改为「手动」</li>
-      <li><span>3</span>按上方大号数字逐项填入并保存；代理服务器保持「关闭」</li>
-    </ol>
-  </dialog>
-
-  <!-- Modal 2: Phone Remote & WOL Pairing QR -->
-  <dialog id="remoteQrDialog" class="modal-dialog modal-wide" closedby="any" aria-labelledby="remoteQrTitle">
-    <div class="modal-head">
-      <div>
-        <h2 id="remoteQrTitle">手机免切屏遥控 / WOL</h2>
-        <p class="modal-sub">台式机与 Switch 共用显示器时，用手机扫码或通过 Android App 远程唤醒与控制。</p>
-      </div>
-      <button type="button" class="icon-close" data-close-dialog="remoteQrDialog" aria-label="关闭">
-        <svg viewBox="0 0 16 16" width="14" height="14" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      </button>
-    </div>
-
-    <div class="qr-layout">
-      <div class="qr-frame" id="qrBox" aria-label="局域网遥控二维码"></div>
-      <div class="qr-side">
-        <button type="button" class="copy-tile" id="lanUrlBtn">
-          <span class="copy-tile-meta">
-            <span>局域网控制地址（点击复制）</span>
-            <strong id="lanUrlText">--</strong>
-          </span>
-          <span class="copy-badge" id="lanUrlIco"></span>
-        </button>
-
-        <button type="button" class="copy-tile" id="macCopyBtn">
-          <span class="copy-tile-meta">
-            <span>WOL 唤醒 MAC 地址（点击复制）</span>
-            <strong id="macText">--</strong>
-          </span>
-          <span class="copy-badge" id="macIco"></span>
-        </button>
-
-        <p class="qr-tip">手机与台式机连同一 Wi-Fi 后即可扫码操作，或将 IP 与 MAC 填入 Android 配套 App 实现关机/休眠唤醒。</p>
-      </div>
-    </div>
-  </dialog>
-
-  <!-- Modal 3: Confirmation Dialog -->
-  <dialog id="confirmDialog" class="modal-dialog" closedby="any" aria-labelledby="confirmTitle">
-    <h2 class="confirm-title" id="confirmTitle">确认操作</h2>
-    <p class="confirm-desc" id="confirmDesc"></p>
-    <form method="dialog" class="confirm-actions">
-      <button type="submit" class="power-btn" value="cancel" autofocus>取消</button>
-      <button type="submit" class="confirm-ok-btn" id="confirmOkBtn" value="confirm">确认</button>
+    <div id="nodes"></div>
+    <div id="empty" hidden></div>
+  </section>
+  <footer><span id="hint"></span><button data-open="guide">查看配网教程 <i data-icon="arrow"></i></button></footer>
+</main>
+<dialog id="guide">
+  <h3>Switch 2 配网教程</h3>
+  <h4>01　留一条日常直连 Wi-Fi</h4>
+  <p>电脑接网线，主机与电脑连同一路由器。建议保留 2.4 GHz 自动获取 IP 和 DNS，选另一个名称的 5 GHz 网络专门加速。</p>
+  <h4>02　开启加速，填写主机网络设置</h4>
+  <p>在主机「设置 → 互联网 → 互联网设置」选中 5 GHz 网络，进入「更改设置」。IP 地址与 DNS 改为手动，代理服务器关闭。</p>
+  <dl id="network"></dl>
+  <p id="dnsNote"></p>
+  <p>建议在路由器预留主机与电脑地址。建议 IP 未检测占用，如已分配给其他设备，请在设置中更换并同步到主机。</p>
+  <h4>03　测试连接，再开始下载</h4>
+  <p>主机测试连接通过后，打开日区 eShop 下载或更新。结束后先切回日常 Wi-Fi，再停加速或关电脑。若无法连接，检查访客隔离、IP 冲突和其他代理的 TUN 模式。</p>
+  <button data-open="settings" class="primary">打开设置</button>
+</dialog>
+<dialog id="themes">
+  <h3>选择主题</h3>
+  <div id="choices"></div>
+  <p>主题保存在当前浏览器，电脑和手机可以分别设置。</p>
+</dialog>
+<dialog id="settings">
+  <h3>设置 <small>v1.3.0</small></h3>
+  <div class="local">
+    <h4>订阅</h4><p id="source"></p>
+    <form id="subscription">
+      <input id="url" type="password" autocomplete="off" aria-label="订阅链接" placeholder="粘贴 Clash 或 sing-box 订阅链接">
+      <button class="primary" id="update">导入订阅</button>
     </form>
-  </dialog>
-
-  <!-- Toast Pill -->
-  <div class="toast-region" role="region" aria-label="系统提示">
-    <div id="toast" class="toast" aria-live="polite" popover="manual">
-      <span class="toast-dot" aria-hidden="true"></span>
-      <span class="toast-msg" id="toastMsg"></span>
-    </div>
   </div>
-
-  <script src="/qr.js"></script>
-  <script src="/js/core.js"></script>
-  <script src="/js/visuals.js"></script>
-  <script src="/js/render.js"></script>
-  <script src="/js/actions.js"></script>
+  <h4>网关设置</h4>
+  <form id="gateway">
+    <label>分流模式<select id="mode"><option value="console_only">仅加速主机</option><option value="global_rule">全局分流（含电脑）</option></select></label>
+    <label>主机 IPv4<input id="ip" autocomplete="off"></label>
+    <p id="modeNote"></p>
+    <button class="primary">保存网关设置</button>
+  </form>
+  <div class="local">
+    <h4>Windows</h4>
+    <label>开机静默自启<input type="checkbox" id="auto"></label>
+    <button id="admin">以管理员身份重启</button>
+    <button data-open="logs">查看运行日志</button>
+    <button id="exit" class="danger">退出后台</button>
+  </div>
+  <div class="remote">
+    <h4>电脑电源</h4>
+    <button data-power="sleep">休眠</button>
+    <button data-power="shutdown" class="danger">60 秒后关机</button>
+    <button data-power="cancel-shutdown">取消关机</button>
+  </div>
+</dialog>
+<dialog id="remote">
+  <h3>手机遥控</h3>
+  <div id="qr"></div><p id="address"></p>
+  <p>手机连家庭 Wi-Fi 扫码打开，或在 Android App 填入电脑 IP 和端口。核对手机 IP 后允许访问。已允许的地址可以切换节点并控制电脑电源，仅在可信家庭网络使用。地址重新分配后请及时撤销。</p>
+  <div id="clients"></div>
+</dialog>
+<dialog id="diagnosis">
+  <h3>连接诊断</h3>
+  <dl id="health"></dl>
+  <button class="primary" id="probe">检测当前线路 UDP</button>
+  <p id="result"></p>
+  <p>STUN 只检测当前节点的 UDP 响应，实际 NAT 类型以主机「测试连接」为准。《怪物猎人 崛起 / 曙光》请再测试进房和完成任务。联机中不会自动换线。</p>
+  <h4>登录或加载卡住？</h4>
+  <p>先检查主机时间与网络测试，再换一条能响应 UDP 的线路重开游戏。《舞力全开》可分开检查育碧登录和歌曲播放。</p>
+  <button data-open="guide">检查配网参数</button>
+  <button class="local" data-open="logs">运行日志</button>
+</dialog>
+<dialog id="logs"><h3>运行日志</h3><pre id="lines"></pre><button id="refreshLogs">刷新日志</button><button id="copyLogs">复制日志</button></dialog>
+<div id="toast" role="status" hidden></div>
 </body>
 </html>

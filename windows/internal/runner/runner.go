@@ -44,6 +44,7 @@ type Runner struct {
 	done         chan struct{}
 	cancelWatch  context.CancelFunc
 	traffic      TrafficStats
+	console      *ConsoleStats
 	logs         []string
 	httpClient   *http.Client
 }
@@ -59,6 +60,10 @@ func NewRunner(singBoxPath, dataDir string) *Runner {
 
 // Start writes the config file and launches sing-box.exe silently.
 func (r *Runner) Start(cfgJSON []byte, clashAPIPort int) error {
+	return r.StartGateway(cfgJSON, clashAPIPort, "")
+}
+
+func (r *Runner) StartGateway(cfgJSON []byte, clashAPIPort int, ip string) error {
 	r.mu.Lock()
 	if r.running {
 		r.mu.Unlock()
@@ -121,6 +126,7 @@ func (r *Runner) Start(cfgJSON []byte, clashAPIPort int) error {
 	r.done = done
 	r.cancelWatch = cancelWatch
 	r.traffic = TrafficStats{}
+	r.console = nil
 	r.appendLogLocked(fmt.Sprintf("[WinkVPN] sing-box 已启动 (PID=%d)", cmd.Process.Pid))
 	r.mu.Unlock()
 
@@ -129,6 +135,9 @@ func (r *Runner) Start(cfgJSON []byte, clashAPIPort int) error {
 	go r.consumeLogs(stdout, &logWG)
 	go r.consumeLogs(stderr, &logWG)
 	go r.watchTraffic(watchCtx, clashAPIPort)
+	if ip != "" {
+		go r.watchConsole(watchCtx, clashAPIPort, ip)
+	}
 	go r.waitProcess(cmd, &logWG, done)
 
 	// Wait briefly to confirm it didn't crash immediately on bind/TUN creation.
@@ -163,6 +172,7 @@ func (r *Runner) Stop() error {
 	r.running = false
 	r.startedAt = time.Time{}
 	r.traffic = TrafficStats{}
+	r.console = nil
 	r.appendLogLocked("[WinkVPN] 正在停止 sing-box...")
 	r.mu.Unlock()
 
@@ -176,6 +186,13 @@ func (r *Runner) Stop() error {
 		}
 	}
 	return nil
+}
+
+// Done closes when this particular process exits, including an unexpected exit.
+func (r *Runner) Done() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.done
 }
 
 // IsRunning reports whether sing-box is currently running.
@@ -335,6 +352,7 @@ func (r *Runner) waitProcess(cmd *exec.Cmd, logWG *sync.WaitGroup, done chan str
 		r.running = false
 		r.startedAt = time.Time{}
 		r.traffic = TrafficStats{}
+		r.console = nil
 		if r.cancelWatch != nil {
 			r.cancelWatch()
 		}
@@ -373,7 +391,9 @@ func (r *Runner) watchTraffic(ctx context.Context, port int) {
 				break
 			}
 			r.mu.Lock()
-			r.traffic = TrafficStats{UpBps: pkt.Up, DownBps: pkt.Down}
+			if ctx.Err() == nil {
+				r.traffic = TrafficStats{UpBps: pkt.Up, DownBps: pkt.Down}
+			}
 			r.mu.Unlock()
 		}
 		_ = resp.Body.Close()

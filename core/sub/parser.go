@@ -21,7 +21,7 @@ type Node struct {
 	Category    string         `json:"category"` // "gaming" or "download"
 	Region      string         `json:"region"`
 	Tags        []string       `json:"tags,omitempty"`
-	Outbound    map[string]any `json:"outbound"`
+	Outbound    map[string]any `json:"outbound,omitempty"`
 }
 
 // FetchResult holds parsed nodes and source format metadata.

@@ -1,259 +1,237 @@
-// --- Renderers ---
-function setMetricText(el, val) {
-  if (!el) return;
-  const next = String(val);
-  if (el.textContent === next) return;
-  el.textContent = next;
-  el.classList.remove("metric-roll");
-  void el.offsetWidth;
-  el.classList.add("metric-roll");
+'use strict';
+const sortButton = field => document.querySelector('[data-sort="' + field + '"]');
+function selected() {
+  return statusData?.nodes?.find(n => n.tag === statusData.selected_tag);
 }
-
-function renderStatus(st) {
-  if (!st) return;
-  state.status = st;
-
-  const isWin = st.net?.platform === "windows";
-  const running = Boolean(st.running);
-
-  document.body.classList.toggle("is-boosting", running);
-
-  // Header status chip
-  $("statusSub").textContent = running ? "透明网关运行中" : "网关待机中";
-
-  // Elevate button (Windows non-admin only)
-  $("elevateBtn").hidden = !(isWin && !st.net?.is_admin);
-
-  // Auto-start row (Windows only)
-  $("autoStartRow").style.display = isWin ? "flex" : "none";
-  $("autoStartToggle").checked = Boolean(st.auto_start);
-
-  // Mode buttons (sync cabin + settings)
-  const mode = st.mode || "console_only";
-  document.querySelectorAll("[data-mode]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.mode === mode);
+function quality(tag) {
+  return scene === 'game' ? measurements.get(tag)?.spread : statusData.console?.peaks?.[tag];
+}
+function filteredNodes() {
+  const term = $('search').value.trim().toLowerCase();
+  const rows = (statusData?.nodes || []).filter(
+    n =>
+      (scene === 'download' || n.supports_udp) &&
+      [n.tag, n.region, n.type, regions[n.region]].some(v => v?.toLowerCase().includes(term)),
+  );
+  if (sortBy === 'default') return rows;
+  const metric = n => (sortBy === 'quality' ? quality(n.tag) : measurements.get(n.tag)?.delay);
+  const desc = (sortBy === 'quality' && scene === 'download') !== reversed;
+  return rows.sort((a, b) => {
+    const x = metric(a),
+      y = metric(b);
+    if (!Number.isFinite(x)) return Number.isFinite(y) ? 1 : 0;
+    if (!Number.isFinite(y)) return -1;
+    return desc ? y - x : x - y;
   });
-
-  // Current selected node inside Obsidian Cabin
-  const nodes = Array.isArray(st.nodes) ? st.nodes : [];
-  const curNode = nodes.find((n) => n.tag === st.selected_tag) || null;
-  if (curNode) {
-    $("curRegionBadge").textContent = regionCode(curNode.region);
-    $("curNodeName").textContent = curNode.tag;
-    const parts = [curNode.type.toUpperCase()];
-    if (curNode.supports_udp) parts.push("UDP 联机");
-    if (Array.isArray(curNode.tags) && curNode.tags.length > 0) parts.push(curNode.tags[0]);
-    $("curNodeProto").textContent = parts.join(" · ");
-  } else {
-    $("curRegionBadge").textContent = "--";
-    $("curNodeName").textContent = "未选择节点";
-    $("curNodeProto").textContent = "请在右侧列表中选择游戏节点";
-  }
-
-  // Primary orbital boost button
-  const boostBtn = $("boostBtn");
-  boostBtn.setAttribute("aria-pressed", running ? "true" : "false");
-  if (running) {
-    $("boostTitle").textContent = "停止 Switch 加速";
-    $("boostPill").textContent = "停止";
-    $("orbitalState").textContent = "已开启加速";
-  } else {
-    $("boostTitle").textContent = "开启 Switch 加速";
-    $("boostPill").textContent = "启动";
-    $("orbitalState").textContent = "网关待机";
-  }
-  if (typeof syncBoostTimer === "function") {
-    syncBoostTimer(running, st.started_at || 0);
-  }
-
-  // NAT instrument deck
-  const natDeck = $("natDeck");
-  const natBadge = $("natBadge");
-  natDeck.classList.remove("nat-good", "nat-warn", "nat-bad");
-  if (st.nat && st.nat.nat_type) {
-    const nt = st.nat.nat_type;
-    $("natValue").textContent = nt;
-    const detailText = st.nat.detail || st.nat.label || "";
-    $("natDetail").textContent = detailText;
-    $("natDetail").title = detailText;
-    natBadge.hidden = false;
-    if (nt === "NAT A" || nt === "NAT B") {
-      natDeck.classList.add("nat-good");
-      natBadge.textContent = nt === "NAT A" ? "全锥形 · 极佳" : "P2P 畅通";
-    } else if (nt === "NAT C" || nt === "NAT D") {
-      natDeck.classList.add("nat-warn");
-      natBadge.textContent = "受限联机";
-    } else {
-      natDeck.classList.add("nat-bad");
-      natBadge.textContent = st.nat.label || "UDP 不可用";
-    }
-  } else {
-    $("natValue").textContent = "未检测";
-    const idleDetail = running ? "点击右侧「测 NAT」验证 P2P 联机等级" : "开启加速后点击右侧检测 UDP 穿透";
-    $("natDetail").textContent = idleDetail;
-    $("natDetail").title = "";
-    natBadge.hidden = true;
-  }
-
-  // 3-Column Tabular Telemetry Strip
-  const curDelay = curNode ? state.delays[curNode.tag] : null;
-  const natRtt = st.nat?.rtt_ms;
-  let effectiveDelay = null;
-  if (curDelay != null && curDelay >= 0) {
-    effectiveDelay = curDelay;
-    setMetricText($("metricLatency"), curDelay);
-    $("metricLatencyUnit").textContent = "ms";
-  } else if (curDelay === -1) {
-    setMetricText($("metricLatency"), "超时");
-    $("metricLatencyUnit").textContent = "";
-  } else if (running && natRtt) {
-    effectiveDelay = natRtt;
-    setMetricText($("metricLatency"), natRtt);
-    $("metricLatencyUnit").textContent = "ms";
-  } else {
-    setMetricText($("metricLatency"), "--");
-    $("metricLatencyUnit").textContent = "ms";
-  }
-
-  const orbSub = $("orbitalSub");
-  if (orbSub) {
-    const dPart = effectiveDelay != null ? `${effectiveDelay}ms` : "-- ms";
-    const nPart = st.nat?.nat_type ? st.nat.nat_type : (running ? "待测 NAT" : "未测");
-    orbSub.textContent = `${dPart} · ${nPart}`;
-  }
-
-  const downBps = st.traffic?.down_bps || 0;
-  const upBps = st.traffic?.up_bps || 0;
-  const down = splitSpeed(downBps);
-  setMetricText($("metricDown"), down.val);
-  $("metricDownUnit").textContent = down.unit;
-
-  const up = splitSpeed(upBps);
-  setMetricText($("metricUp"), up.val);
-  $("metricUpUnit").textContent = up.unit;
-
-  if (typeof pushTelemetrySample === "function") {
-    pushTelemetrySample(downBps, upBps, effectiveDelay, running);
-  }
-
-  // Gateway & Switch Manual Setup Modal fields
-  const pcIp = st.net?.pc_ip || "--";
-  const mask = st.net?.subnet_mask || "255.255.255.0";
-  const nsIp = st.net?.suggested_ns_ip || "--";
-  const mac = st.net?.mac || "--";
-  $("cabinGatewayIp").textContent = pcIp;
-  $("ipVal").textContent = nsIp;
-  $("maskVal").textContent = mask;
-  $("gwVal").textContent = pcIp;
-  $("dns1Val").textContent = st.dns_port_busy ? "223.5.5.5" : pcIp;
-  $("dns2Val").textContent = st.dns_port_busy ? "1.1.1.1" : "223.5.5.5";
-
-  // Remote QR modal
-  const lanUrl = pcIp !== "--" ? `http://${pcIp}:${st.http_port || 17890}` : `http://127.0.0.1:${st.http_port || 17890}`;
-  $("lanUrlText").textContent = lanUrl;
-  $("macText").textContent = mac;
-  if (lanUrl !== state.lastQRUrl && typeof window.renderQRSvg === "function") {
-    $("qrBox").innerHTML = window.renderQRSvg(lanUrl, 144);
-    state.lastQRUrl = lanUrl;
-  }
-
-  // Settings subscription input (only seed if unfocused and empty)
-  const subInput = $("subUrlInput");
-  if (document.activeElement !== subInput && !subInput.value && st.sub_url) {
-    subInput.value = st.sub_url;
-  }
-  $("subMeta").textContent = st.last_updated ? `更新于 ${st.last_updated}` : "尚未拉取";
-
-  // Render node workbench if key changed
-  renderNodes(st);
 }
-
-function renderNodes(st) {
-  const listEl = $("nodeList");
-  const nodes = Array.isArray(st?.nodes) ? st.nodes : [];
-  const filtered = state.filter === "gaming" ? nodes.filter((n) => n.supports_udp || n.category === "gaming") : nodes;
-
-  $("nodeCountText").textContent =
-    state.filter === "gaming" ? `${filtered.length} 个游戏节点 · 共 ${nodes.length}` : `共 ${nodes.length} 个节点`;
-
-  if (filtered.length === 0) {
-    listEl.innerHTML = `<div class="empty-state">${
-      nodes.length === 0 ? "暂无节点，请先在「设置」中填入订阅链接并更新。" : "当前筛选下无匹配节点，试试切换到「全部节点」。"
-    }</div>`;
+function makeRow(node) {
+  const row = element('div', null, 'row');
+  const pick = button('', () => selectNode(node.tag), 'pick');
+  const code = element('span', regions[node.region] || '•', 'code');
+  const name = element('span', node.tag, 'name');
+  name.dataset.type = node.type.toUpperCase();
+  pick.title = node.tag + ' · ' + (node.supports_udp ? 'UDP 候选' : '仅 TCP');
+  pick.append(code, name);
+  row.append(
+    pick,
+    element('span', name.dataset.type, 'protocol'),
+    element('span', null, 'metric'),
+    button('', () => measure([node]), 'delay'),
+  );
+  return row;
+}
+const rowCache = new Map();
+function renderNodes() {
+  const rows = filteredNodes(),
+    game = scene === 'game',
+    s = statusData;
+  const list = $('nodes');
+  $('count').textContent = rows.length + ' 条';
+  const qualityLabel = game ? '延迟波动' : '本次峰值';
+  for (const field of ['quality', 'delay']) {
+    const sort = sortButton(field);
+    const active = sortBy === field;
+    const asc = (field === 'delay' || game) !== reversed;
+    sort.textContent =
+      (field === 'quality' ? qualityLabel : 'HTTP 延迟') + (active ? (asc ? ' ↑' : ' ↓') : ' ↕');
+    sort.classList.toggle('sorted', active);
+  }
+  $('batch').disabled = !rows.length || offline || busy;
+  $('batch').querySelector('span').textContent = batch
+    ? '取消 ' + batch.done + '/' + batch.total
+    : '批量测延迟';
+  $('empty').hidden = !!rows.length;
+  if (!rows.length) {
+    $('empty').textContent = !s?.nodes?.length
+      ? remote
+        ? '请先在电脑上导入订阅'
+        : '暂无节点'
+      : $('search').value
+        ? '没有匹配的线路'
+        : '没有可用的 UDP 候选线路';
+    if (!remote && !s?.nodes?.length) $('empty').append(button('导入订阅', () => openSheet('settings')));
+  }
+  // Reuse rows so regular status polls preserve scroll position and keyboard focus.
+  const visible = new Set();
+  rows.forEach((node, index) => {
+    const tag = node.tag;
+    if (!rowCache.has(tag)) rowCache.set(tag, makeRow(node));
+    const row = rowCache.get(tag);
+    visible.add(row);
+    const [pick, , metric, delay] = row.children;
+    const active = tag === s.selected_tag;
+    row.classList.toggle('active', active);
+    pick.setAttribute('aria-pressed', active);
+    pick.disabled = offline || busy;
+    if (active && !pick.querySelector('svg')) pick.append(icon('check'));
+    if (!active) pick.querySelector('svg')?.remove();
+    const value = quality(tag);
+    metric.textContent = game ? (value == null ? '—' : value + ' ms') : rate(value);
+    const m = measurements.get(tag);
+    delay.textContent = m?.pending
+      ? '检测中'
+      : m?.delay != null
+        ? m.delay + ' ms'
+        : m
+          ? '失败'
+          : '测延迟';
+    delay.title =
+      m?.count != null
+        ? 'HTTP 成功 ' + m.count + ' / ' + m.total + ' 次，点击重测'
+        : '检测 ' + tag + ' 的 HTTP 延迟';
+    delay.className = 'delay' + (m && !m.pending ? (m.count ? ' success' : ' error') : '');
+    if (m?.total === 3 && m.count < 3) delay.append(element('small', m.count + '/3'));
+    delay.disabled = !!batch || offline || busy;
+    if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
+  });
+  for (const row of Array.from(list.children)) if (!visible.has(row)) row.remove();
+  $('hint').textContent = game
+    ? 'HTTP 三次探测取中位数，波动为最大与最小值之差。'
+    : '峰值按本次加速中主机的持续连接采样。HTTP 延迟不代表下载速度。';
+}
+function details(id, pairs) {
+  $(id).replaceChildren(
+    ...pairs.flatMap(([key, value]) => [element('dt', key), element('dd', value || '—')]),
+  );
+}
+function renderDetails(s) {
+  const net = s.net;
+  details('network', [
+    ['主机 IP', net.suggested_ns_ip],
+    ['子网掩码', net.subnet_mask],
+    ['网关', net.pc_ip],
+    ['首选 DNS', s.dns_port_busy ? '223.5.5.5' : net.pc_ip],
+  ]);
+  $('dnsNote').textContent =
+    s.dns_note || (!s.running ? '开启加速后再核对 DNS，电脑端口占用时地址会变化。' : '');
+  details('health', [
+    ['网关', s.running ? '已启动' : '已停止'],
+    [
+      '运行时长',
+      s.running && s.started_at
+        ? Math.max(0, Math.floor((Date.now() - s.started_at) / 60000)) + ' 分钟'
+        : '—',
+    ],
+    ['主机代理连接', s.console ? s.console.active + ' 条' : '未采样'],
+    ['网卡', net.interface_name],
+    ['电脑 IP', net.pc_ip],
+    ['当前节点', s.selected_tag],
+    ['网关总下载', s.running ? rate(s.traffic.down_bps) : '—'],
+    ['网关总上传', s.running ? rate(s.traffic.up_bps) : '—'],
+  ]);
+  $('result').textContent = s.nat
+    ? (s.nat.supports_udp ? '收到 UDP 响应 · ' + s.nat.rtt_ms + ' ms' : '未确认 UDP 可用') +
+      ' · ' +
+      s.nat.detail
+    : '';
+  $('probe').disabled = busy || offline || !s.running;
+  $('probe').textContent = s.running ? '检测当前线路 UDP' : '请先开启加速';
+  $('source').textContent = s.has_subscription
+    ? s.sub_format + ' · ' + s.nodes.length + ' 条 · ' + s.last_updated + ' 更新，留空可刷新。'
+    : '可导入 Clash 或 sing-box 订阅。';
+  $('update').textContent = s.has_subscription ? '更新订阅' : '导入订阅';
+  $('admin').hidden = net.is_admin || net.platform !== 'windows';
+  $('auto').checked = s.auto_start;
+  $('auto').disabled = busy || offline;
+  all('#gateway input,#gateway select,#gateway button,#subscription input,#subscription button').forEach(
+    el => (el.disabled = s.running || busy || offline),
+  );
+  $('modeNote').textContent = s.running
+    ? '停止加速后可修改网关设置和订阅。'
+    : '主机 IP 留空使用建议值。仅加速主机会将其他 TUN 流量直连，不修改系统代理设置。';
+}
+function render() {
+  const s = statusData;
+  const game = scene === 'game';
+  all('[data-scene]').forEach(b => b.setAttribute('aria-pressed', b.dataset.scene === scene));
+  $('boost').disabled = offline || busy;
+  $('host').classList.toggle('online', !offline);
+  $('host').textContent = offline ? '连接中断' : remote ? '已连接电脑' : s.net.pc_ip || '本机';
+  if (offline) {
+    $('headline').textContent = '等待电脑连接';
+    $('subtitle').textContent = '连接恢复后自动刷新';
+    $('device').textContent = 'Nintendo Switch 2';
+    $('boost').querySelector('span').textContent = '等待连接';
+    $('batch').disabled = true;
+    all('.row button,dialog form button,#probe,#auto').forEach(b => (b.disabled = true));
     return;
   }
-
-  const key = JSON.stringify({
-    f: state.filter,
-    sel: st.selected_tag,
-    d: state.delays,
-    tags: filtered.map((n) => n.tag),
-  });
-  if (key === state.lastNodeKey) return;
-  state.lastNodeKey = key;
-
-  listEl.innerHTML = filtered
-    .map((n) => {
-      const selected = n.tag === st.selected_tag;
-      const delay = state.delays[n.tag];
-      const delayText = delay == null ? "--" : delay < 0 ? "超时" : `${delay} ms`;
-      const dCls = delayClass(delay);
-      const metaParts = [n.type.toUpperCase()];
-      if (Array.isArray(n.tags) && n.tags.length) metaParts.push(...n.tags.slice(0, 2));
-      return `
-        <button type="button" class="node-row ${selected ? "selected" : ""}" role="option" aria-selected="${selected}" data-tag="${escapeHtml(n.tag)}">
-          <div class="node-row-left">
-            <span class="region-badge">${escapeHtml(regionCode(n.region))}</span>
-            <div class="node-row-text">
-              <div class="node-row-title">${escapeHtml(n.tag)}</div>
-              <div class="node-row-meta">${escapeHtml(metaParts.join(" · "))}</div>
-            </div>
-          </div>
-          <div class="node-row-right">
-            <span class="latency-pill ${dCls}">${delayText}</span>
-            ${signalBarsHtml(delay)}
-            ${selected ? `<span class="node-check" aria-hidden="true">${ICON_CHECK}</span>` : ""}
-          </div>
-        </button>`;
-    })
-    .join("");
-
-  listEl.querySelectorAll(".node-row").forEach((row) => {
-    row.addEventListener("click", async () => {
-      const tag = row.dataset.tag;
-      try {
-        const next = await api("/api/node/select", {
-          method: "POST",
-          body: JSON.stringify({ tag }),
-        });
-        state.lastNodeKey = "";
-        renderStatus(next);
-        showToast(`已切换节点：${tag}`, "success");
-      } catch (e) {
-        showToast(e.message, "error");
-      }
-    });
-  });
+  const cur = selected(),
+    needsUDP = game && !cur?.supports_udp;
+  const running = s.running;
+  const title = running
+    ? game
+      ? needsUDP
+        ? '需要 UDP 线路'
+        : '网关运行中'
+      : s.console
+        ? rate(s.console.down_bps)
+        : '等待采样'
+    : cur
+      ? '准备' + (game ? '联机' : '下载')
+      : '添加订阅';
+  const activity = s.console?.active ? '主机连接 ' + s.console.active + ' 条' : '等待主机流量';
+  $('device').textContent =
+    'Nintendo Switch 2 · ' +
+    (running ? (game ? '游戏联机' : '主机下载') : game ? '游戏联机' : '日区 eShop');
+  $('headline').textContent = title;
+  $('subtitle').textContent = cur
+    ? (needsUDP ? '请选择下方 UDP 节点' : running ? activity : '网关未启动') + ' · ' + cur.tag
+    : remote
+      ? '请在电脑上导入订阅'
+      : '导入订阅，开始为主机加速';
+  $('subtitle').title = $('subtitle').textContent;
+  $('boost').querySelector('span').textContent = busy
+    ? '处理中…'
+    : running
+      ? '停止加速'
+      : !cur
+        ? '导入订阅'
+        : needsUDP
+          ? '选择 UDP 节点'
+          : '开启加速';
+  const notice = [
+    s.dns_port_busy ? 'DNS 端口已占用，请在配网教程核对首选 DNS。' : '',
+    s.mode === 'global_rule' ? '全局分流已选中，电脑流量也会参与分流。' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  $('notice').hidden = !notice;
+  $('notice').textContent = notice;
+  renderNodes();
+  renderDetails(s);
 }
-
-async function refreshStatus() {
-  try {
-    const st = await api("/api/status");
-    renderStatus(st);
-  } catch {
-    /* ignore transient polling failures */
+function receive(s) {
+  s.nodes ||= [];
+  if (s.last_updated !== statusData?.last_updated) {
+    rowCache.clear();
+    measurements.clear();
   }
-}
-
-async function loadLogs() {
-  try {
-    const data = await api("/api/logs");
-    const lines = Array.isArray(data.logs) ? data.logs : [];
-    const box = $("logBox");
-    box.textContent = lines.length ? lines.join("\n") : "暂无日志";
-    box.scrollTop = box.scrollHeight;
-  } catch (e) {
-    showToast(e.message, "error");
+  if (s.started_at !== statusData?.started_at) {
+    batch?.controller.abort();
+    measurements.clear();
   }
+  offline = false;
+  statusData = s;
+  render();
 }
-

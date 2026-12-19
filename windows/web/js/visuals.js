@@ -1,137 +1,79 @@
-// --- Orbital Timer, Quantum Surge & Smooth Bezier Telemetry Waveform ---
-const MAX_WAVE_SAMPLES = 24;
-let boostTimerHandle = null;
-let surgeTimerHandle = null;
-let lastRunningFlag = false;
-
-function formatElapsed(ms) {
-  const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  return [h, m, s].map((v) => String(v).padStart(2, "0")).join(":");
+'use strict';
+const paths = {
+  book: 'M12 6Q6 3 2 5V19Q6 17 12 20Q18 17 22 19V5Q18 3 12 6V20',
+  phone: 'M8 2H16Q19 2 19 5V19Q19 22 16 22H8Q5 22 5 19V5Q5 2 8 2M11 18H13',
+  palette:
+    'M12 22A10 10 0 1 1 22 12Q22 16 17 16H14Q12 16 13 18Q15 22 12 22ZM7 10v.8m4-5v.8m5 1v.8m2 3v.8',
+  settings:
+    'M3 6H7M13 6H21M3 18H12M18 18H21M7 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M12 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
+  power: 'M12 2V12M6 5A9 9 0 1 0 18 5',
+  download: 'M12 3V15M7 10L12 15L17 10M3 15V19Q3 21 5 21H19Q21 21 21 19V15',
+  game: 'M7 5H17Q20 5 21 10L22 17Q22 22 18 19L15 16H9L6 19Q2 22 2 17L3 10Q4 5 7 5ZM6 11H10M8 9V13M15 12V12.2M18 9V9.2',
+  pulse: 'M2 12H7L10 4L14 20L17 12H22',
+  refresh: 'M21 4V10H15M3 20V14H9M4 9A9 9 0 0 1 21 10M3 14A9 9 0 0 0 20 15',
+  search: 'M18 10A8 8 0 1 1 2 10A8 8 0 1 1 18 10M16 16L22 22',
+  arrow: 'M6 18L18 6M7 6H18V17',
+  close: 'M6 6L18 18M6 18L18 6',
+  check: 'M5 12L10 17L20 6',
+};
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', paths[name]);
+  svg.append(path);
+  for (const [attr, val] of Object.entries({
+    viewBox: '0 0 24 24',
+    class: 'icon',
+    'aria-hidden': 'true',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': 1.85,
+    'stroke-linejoin': 'round',
+    'stroke-linecap': 'round',
+  }))
+    svg.setAttribute(attr, val);
+  return svg;
 }
-
-function paintBoostTimer() {
-  const el = $("orbitalTimer");
-  if (!el) return;
-  if (!state.boostStartedAt) {
-    el.textContent = "READY";
-    return;
-  }
-  el.textContent = formatElapsed(Date.now() - state.boostStartedAt);
+all('[data-icon]').forEach(el => el.replaceWith(icon(el.dataset.icon)));
+all('dialog').forEach(dialog => {
+  const close = button('', () => dialog.close(), 'close');
+  close.setAttribute('aria-label', '关闭');
+  close.append(icon('close'));
+  dialog.querySelector('h3').append(close);
+  dialog.onclick = e => {
+    if (e.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    if (
+      e.clientX < rect.left ||
+      e.clientX > rect.right ||
+      e.clientY < rect.top ||
+      e.clientY > rect.bottom
+    )
+      dialog.close();
+  };
+});
+for (const [id, label] of Object.entries(themes)) {
+  const choice = button('', () => {
+    setTheme(id, true);
+    $('themes').close();
+  });
+  choice.dataset.choice = id;
+  const preview = element('span', null, 'swatch');
+  preview.dataset.theme = id;
+  const sceneArt = document.querySelector('.art .scene.' + id);
+  if (sceneArt) {
+    const picture = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    picture.setAttribute('viewBox', '0 0 216 122');
+    picture.setAttribute('fill', 'none');
+    picture.setAttribute('aria-hidden', 'true');
+    const copy = sceneArt.cloneNode(true);
+    copy.removeAttribute('class');
+    copy.removeAttribute('transform');
+    copy.querySelector('[id]')?.removeAttribute('id');
+    picture.append(copy);
+    preview.append(picture);
+  } else preview.append(icon(id === 'sea' ? 'pulse' : 'game'));
+  choice.append(preview, element('span', label));
+  $('choices').append(choice);
 }
-
-function syncBoostTimer(running, serverStartedAt) {
-  if (!running) {
-    state.boostStartedAt = 0;
-    lastRunningFlag = false;
-    if (boostTimerHandle) {
-      clearInterval(boostTimerHandle);
-      boostTimerHandle = null;
-    }
-    paintBoostTimer();
-    return;
-  }
-
-  if (serverStartedAt && serverStartedAt > 0) {
-    state.boostStartedAt = serverStartedAt;
-  } else if (!lastRunningFlag || !state.boostStartedAt) {
-    state.boostStartedAt = Date.now();
-  }
-  lastRunningFlag = true;
-  paintBoostTimer();
-
-  if (!boostTimerHandle) {
-    boostTimerHandle = setInterval(paintBoostTimer, 1000);
-  }
-}
-
-function triggerQuantumSurge() {
-  const dial = $("orbitalDial");
-  if (!dial) return;
-  dial.classList.remove("is-surging");
-  // Force reflow so rapid toggles re-trigger the animation cleanly
-  void dial.offsetWidth;
-  dial.classList.add("is-surging");
-  clearTimeout(surgeTimerHandle);
-  surgeTimerHandle = setTimeout(() => {
-    dial.classList.remove("is-surging");
-  }, 680);
-}
-
-function normalizeSample(downBps, upBps, running) {
-  if (!running) return 0.14;
-  const totalKbps = ((downBps || 0) + (upBps || 0)) / 1024;
-  if (totalKbps <= 0) return 0.24;
-  // Logarithmic scale keeps both light gaming UDP packets (~20 KB/s) and eShop downloads (>5 MB/s) legible
-  const scaled = Math.log10(totalKbps + 1) / Math.log10(4096);
-  return Math.max(0.2, Math.min(0.92, scaled));
-}
-
-function seedBaselineSamples(val) {
-  if (state.samples.length > 0) return;
-  for (let i = 0; i < MAX_WAVE_SAMPLES; i++) {
-    state.samples.push(val);
-  }
-}
-
-function buildSmoothBezier(points) {
-  if (points.length === 0) return "";
-  if (points.length === 1) return `M${points[0].x.toFixed(1)},${points[0].y.toFixed(1)}`;
-  let d = `M${points[0].x.toFixed(1)},${points[0].y.toFixed(1)}`;
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[i];
-    const p1 = points[i + 1];
-    const cx = (p0.x + p1.x) / 2;
-    d += ` C${cx.toFixed(1)},${p0.y.toFixed(1)} ${cx.toFixed(1)},${p1.y.toFixed(1)} ${p1.x.toFixed(1)},${p1.y.toFixed(1)}`;
-  }
-  return d;
-}
-
-function pushTelemetrySample(downBps, upBps, latencyMs, running) {
-  const lineEl = $("waveLine");
-  const areaEl = $("waveArea");
-  const dotEl = $("waveDot");
-  const capEl = $("waveCaption");
-  if (!lineEl || !areaEl || !dotEl) return;
-
-  const base = normalizeSample(downBps, upBps, running);
-  seedBaselineSamples(base);
-
-  // Subtle organic micro-ripple when running with flat sample so waveform stays alive without fabricating metrics
-  const nextVal = Math.max(0.12, Math.min(0.94, base));
-  state.samples.push(nextVal);
-  if (state.samples.length > MAX_WAVE_SAMPLES) {
-    state.samples.shift();
-  }
-
-  const W = 320;
-  const H = 46;
-  const topPad = 8;
-  const botPad = 6;
-  const usable = H - topPad - botPad;
-  const stepX = (W - 6) / (state.samples.length - 1);
-
-  const pts = state.samples.map((v, i) => ({
-    x: i * stepX,
-    y: H - botPad - v * usable,
-  }));
-
-  const pathD = buildSmoothBezier(pts);
-  const last = pts[pts.length - 1];
-  lineEl.setAttribute("d", pathD);
-  areaEl.setAttribute("d", `${pathD} L${last.x.toFixed(1)},${H} L0,${H} Z`);
-  dotEl.setAttribute("cx", last.x.toFixed(1));
-  dotEl.setAttribute("cy", last.y.toFixed(1));
-
-  if (capEl) {
-    if (!running) {
-      capEl.textContent = "SIGNAL PULSE · 待机";
-    } else if (latencyMs != null && latencyMs >= 0) {
-      capEl.textContent = `SIGNAL PULSE · ${latencyMs}ms`;
-    } else {
-      capEl.textContent = "SIGNAL PULSE · 实时";
-    }
-  }
-}
+setTheme(theme);

@@ -65,6 +65,7 @@ func sampleNodes() []sub.Node {
 
 func TestBuildGatewayConfig(t *testing.T) {
 	data, err := BuildGatewayConfig(GatewayOptions{
+		ConsoleIP:    "192.168.1.210",
 		Nodes:        sampleNodes(),
 		SelectedTag:  "🇯🇵 日本5",
 		Mode:         ModeConsoleOnly,
@@ -119,6 +120,7 @@ func TestBuildGatewayConfig(t *testing.T) {
 
 	// Verify EnableDNS=false omits dns-in while retaining protocol dns hijack rule.
 	dataNoDNS, err := BuildGatewayConfig(GatewayOptions{
+		ConsoleIP:    "192.168.1.210",
 		Nodes:        sampleNodes(),
 		SelectedTag:  "🇯🇵 日本5",
 		Mode:         ModeConsoleOnly,
@@ -180,6 +182,7 @@ func TestSingBoxCheckSchema(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	gw, err := BuildGatewayConfig(GatewayOptions{
+		ConsoleIP:    "192.168.1.210",
 		Nodes:        sampleNodes(),
 		SelectedTag:  "🇯🇵 日本5",
 		Mode:         ModeConsoleOnly,
@@ -201,6 +204,7 @@ func TestSingBoxCheckSchema(t *testing.T) {
 	}
 
 	gwNoDNS, err := BuildGatewayConfig(GatewayOptions{
+		ConsoleIP:    "192.168.1.210",
 		Nodes:        sampleNodes(),
 		SelectedTag:  "🇯🇵 日本5",
 		Mode:         ModeConsoleOnly,
@@ -235,5 +239,42 @@ func TestSingBoxCheckSchema(t *testing.T) {
 	}
 	if out, err := exec.Command(sbPath, "check", "-c", pxFile).CombinedOutput(); err != nil {
 		t.Fatalf("sing-box check proxy.json failed: %v\n%s", err, string(out))
+	}
+}
+
+func TestConsoleScope(t *testing.T) {
+	opts := GatewayOptions{Nodes: sampleNodes(), EnableTUN: true, Mode: ModeConsoleOnly}
+	if _, err := BuildGatewayConfig(opts); err == nil {
+		t.Fatal("missing console IP accepted")
+	}
+	opts.ConsoleIP = "192.168.1.210"
+	data, err := BuildGatewayConfig(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Route struct {
+			Rules []struct {
+				Outbound string
+				Rules    []struct {
+					Inbound string
+					CIDR    []string `json:"source_ip_cidr"`
+					Invert  bool
+				}
+			}
+		}
+		Inbounds []struct{ Tag, Listen string }
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	first := cfg.Route.Rules[0]
+	if first.Outbound != "direct" || len(first.Rules) != 2 || first.Rules[0].Inbound != "tun-in" || !first.Rules[1].Invert || first.Rules[1].CIDR[0] != opts.ConsoleIP+"/32" {
+		t.Fatal("non-console traffic must bypass before DNS")
+	}
+	for _, in := range cfg.Inbounds {
+		if in.Tag == "mixed-in" && in.Listen != "127.0.0.1" {
+			t.Fatal("mixed-in must be loopback")
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -39,20 +40,52 @@ type NetInfo struct {
 	Platform       string `json:"platform"`
 }
 
-// SuggestSwitchIP picks a sensible static IP in the same /24 (or host subnet) that doesn't collide with PC or router.
-func SuggestSwitchIP(pcIP, maskStr, routerIP string) string {
+// hostRange returns the usable IPv4 host interval, excluding network and broadcast.
+func hostRange(pcIP, maskStr string) (uint32, uint32, bool) {
 	ip := net.ParseIP(pcIP).To4()
-	if ip == nil {
+	mask := net.IPMask(net.ParseIP(maskStr).To4())
+	ones, bits := mask.Size()
+	if ip == nil || bits != 32 || ones < 1 || ones > 30 {
+		return 0, 0, false
+	}
+	base := binary.BigEndian.Uint32(ip.Mask(mask))
+	return base + 1, (base | ^binary.BigEndian.Uint32(mask)) - 1, true
+}
+
+func ValidSwitchIP(ip string, info NetInfo) bool {
+	low, high, ok := hostRange(info.PCIP, info.SubnetMask)
+	addr := net.ParseIP(ip).To4()
+	if !ok || addr == nil || addr.String() != ip || ip == info.PCIP || ip == info.RouterGateway {
+		return false
+	}
+	v := binary.BigEndian.Uint32(addr)
+	return v >= low && v <= high
+}
+
+// SuggestSwitchIP cannot check DHCP leases. Ask the user to reserve the address.
+func SuggestSwitchIP(pcIP, maskStr, routerIP string) string {
+	low, high, ok := hostRange(pcIP, maskStr)
+	if !ok {
 		return ""
 	}
-	candidates := []byte{210, 211, 212, 220, 188}
-	for _, last := range candidates {
-		cand := net.IPv4(ip[0], ip[1], ip[2], last).String()
-		if cand != pcIP && cand != routerIP {
-			return cand
+	ip := net.ParseIP(pcIP).To4()
+	ip[3] = 210
+	candidate := binary.BigEndian.Uint32(ip)
+	if candidate > high || candidate < low {
+		candidate = high
+	}
+	for i := 0; i < 3; i++ {
+		binary.BigEndian.PutUint32(ip, candidate)
+		if ip.String() != pcIP && ip.String() != routerIP {
+			return ip.String()
+		}
+		if candidate == high {
+			candidate = low
+		} else {
+			candidate++
 		}
 	}
-	return fmt.Sprintf("%d.%d.%d.209", ip[0], ip[1], ip[2])
+	return ""
 }
 
 // FormatMask converts a 4-byte net.IPMask to dotted decimal notation (e.g., 255.255.255.0).

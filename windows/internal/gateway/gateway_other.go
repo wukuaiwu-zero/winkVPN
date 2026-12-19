@@ -66,7 +66,7 @@ func (m *Manager) InspectLAN() (NetInfo, error) {
 	return info, nil
 }
 
-func (m *Manager) PrepareBeforeStart(ifIndex int, httpPort, proxyPort int) error {
+func (m *Manager) PrepareBeforeStart(ifIndex int, httpPort int) error {
 	return nil
 }
 

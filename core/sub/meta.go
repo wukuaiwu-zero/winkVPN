@@ -22,6 +22,9 @@ func buildNodeMeta(tag string, ob map[string]any) Node {
 		supportsUDP = false
 	}
 
+	if strVal(ob["network"]) == "tcp" || (typ == "socks" && strings.HasPrefix(strVal(ob["version"]), "4")) {
+		supportsUDP = false
+	}
 	category := "download"
 	if supportsUDP && typ != "socks" {
 		category = "gaming"

@@ -1,251 +1,50 @@
-/* ===== Main Console Grid (Left Command Cabin + Right Node Workbench) ===== */
-.console-grid {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 420px 1fr;
-  gap: 16px;
-  align-items: stretch;
-}
-
-@media (min-width: 760px) and (max-width: 960px) {
-  .console-grid {
-    grid-template-columns: 360px 1fr;
-  }
-}
-
-/* ===== Command Cabin ===== */
-.console-cabin {
-  background: radial-gradient(circle at 18% 0%, var(--cabin-glow-a), transparent 52%),
-              radial-gradient(circle at 90% 4%, var(--cabin-glow-b), transparent 45%),
-              var(--cabin);
-  color: var(--cabin-text);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-cabin);
-  display: flex;
-  flex-direction: column;
+.hero {
+  position: relative;
+  isolation: isolate;
   overflow: hidden;
-  border: 1px solid var(--cabin-border);
-  transition: background 380ms ease, border-color 300ms ease;
+  border-radius: var(--radius);
+  background: var(--hero);
+  color: var(--hero-ink);
 }
-
-body.is-boosting .console-cabin {
-  background: radial-gradient(circle at 50% -8%, var(--cabin-glow-boost), transparent 58%),
-              radial-gradient(circle at 15% 0%, var(--cabin-glow-a), transparent 45%),
-              var(--cabin);
+.copy {
+  padding: 24px 4.5%;
+  max-width: 56%;
 }
-
-.joycon-rail {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  padding: 10px 18px 0;
-  flex-shrink: 0;
-}
-
-.joycon-rail span {
-  height: 3.5px;
-  border-radius: 999px;
-  display: block;
-}
-
-.rail-cyan { background: var(--rail-left); }
-.rail-coral { background: var(--rail-right); }
-
-.cabin-body {
-  flex: 1;
-  min-height: 0;
-  padding: 12px 18px 12px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-/* Top node + mode row inside cabin */
-.cabin-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.cur-node {
-  min-width: 0;
-  flex: 1;
-}
-
-.cur-node-line {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-
-.region-badge {
-  display: inline-grid;
-  place-items: center;
-  min-width: 28px;
-  height: 21px;
-  padding: 0 6px;
-  border-radius: 6px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  background: var(--surface-well);
-  color: var(--text-sec);
-  flex-shrink: 0;
-}
-
-.region-badge.dark {
-  background: var(--cabin-chip-bg);
-  color: var(--cabin-chip-ink);
-}
-
-.cur-node-name {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--cabin-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.cur-node-proto {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--cabin-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.cabin-mode {
-  display: inline-flex;
-  padding: 2.5px;
-  border-radius: 9px;
-  background: var(--cabin-mode-bg);
-  border: 1px solid var(--cabin-mode-border);
-  flex-shrink: 0;
-}
-
-.cabin-mode-btn {
-  border: 0;
-  background: transparent;
-  color: var(--cabin-muted);
-  font-size: 10.5px;
+#device {
   font-weight: 600;
-  padding: 4px 8px;
-  border-radius: 6.5px;
-  cursor: pointer;
+  font-size: 13px;
+  letter-spacing: 0.45px;
+  opacity: 0.91;
+}
+h2 {
+  line-height: 1.32;
+  margin: 6px 0;
+  font-size: clamp(28px, 3.2vw, 39px);
+  letter-spacing: -0.8px;
+}
+#subtitle {
+  font-size: 13px;
+  min-height: 20px;
   white-space: nowrap;
-  transition: background-color 180ms ease, color 180ms ease;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  opacity: 0.94;
 }
-
-.cabin-mode-btn.active {
-  background: var(--cabin-mode-active-bg);
-  color: var(--cabin-mode-active-ink);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
-}
-
-.dot-cyan, .dot-coral {
-  width: 5.5px;
-  height: 5.5px;
-  border-radius: 50%;
-  display: inline-block;
-  flex-shrink: 0;
-}
-.dot-cyan { background: var(--cyan-bright); }
-.dot-coral { background: var(--coral); }
-
-.radar-btn {
-  border: 1px solid var(--cabin-btn-border);
-  background: var(--cabin-btn-bg);
-  color: var(--cabin-text);
-  font-size: 11px;
+#boost {
+  padding: 0 24px;
+  min-width: 162px;
+  min-height: 46px;
+  margin-top: 20px;
+  border-radius: 13px;
+  background: var(--cta-bg);
+  color: var(--cta);
+  font-size: 15px;
   font-weight: 700;
-  padding: 6px 10px;
-  border-radius: 10px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition: background-color 180ms ease, border-color 180ms ease, transform 140ms var(--ease-out);
+  box-shadow: 0 6px 16px #10123318;
 }
-
-.radar-btn:hover:not(:disabled) {
-  background: var(--cabin-btn-hover);
-  border-color: var(--cyan-bright);
+#boost:enabled:hover {
+  filter: brightness(0.94);
 }
-
-.radar-btn:active:not(:disabled) {
-  transform: scale(0.96);
-}
-
-.radar-btn:disabled {
-  opacity: 0.6;
-  cursor: wait;
-}
-
-/* Cabin Footer Strip */
-.cabin-foot {
-  border-top: 1px solid var(--cabin-divider);
-  padding-top: 9px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.gw-readout {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-
-.gw-label {
-  font-size: 11px;
-  color: var(--cabin-muted);
-  white-space: nowrap;
-}
-
-.gw-ip {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--cabin-gw-ink);
-  background: var(--cabin-gw-bg);
-  padding: 2px 7px;
-  border-radius: 6px;
-  font-variant-numeric: tabular-nums;
-}
-
-.cabin-link {
-  border: 0;
-  background: transparent;
-  color: var(--cyan-bright);
-  font-size: 11.5px;
-  font-weight: 700;
-  padding: 2px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: opacity 150ms ease;
-}
-
-html[data-theme="silver"] .cabin-link {
-  color: var(--cyan);
-}
-
-html[data-theme="silver"] .console-cabin,
-html[data-theme="silver"] .node-workbench,
-html[data-theme="silver"] .card {
-  backdrop-filter: blur(10px);
-}
-
-.cabin-link:hover {
-  opacity: 0.8;
+#boost:focus-visible {
+  outline-color: var(--hero-ink);
 }

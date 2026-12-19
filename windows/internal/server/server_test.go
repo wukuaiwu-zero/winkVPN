@@ -205,3 +205,59 @@ func writeExecutable(path, content string) error {
 	cmd.Stdin = strings.NewReader(content)
 	return cmd.Run()
 }
+
+func TestRemoteApprovalAndStatusMetadata(t *testing.T) {
+	tmp := t.TempDir()
+	store, err := storage.NewStore(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(s *storage.Settings) {
+		s.SubURL = "https://example.invalid/private"
+		s.Nodes = []sub.Node{{Tag: "Tokyo", Type: "http", Server: "test.invalid", Outbound: map[string]any{"password": "secret"}}}
+		s.SelectedTag = "Tokyo"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctrl := NewController(store, runner.NewRunner("", tmp), gateway.NewManager(), nil, nil)
+	h := ctrl.Handler()
+	const phone = "192.168.1.4:3456"
+	const pc = "127.0.0.1:7890"
+	request := func(remote, path, body string, want int) string {
+		t.Helper()
+		method := http.MethodGet
+		if body != "" {
+			method = http.MethodPost
+		}
+		req := httptest.NewRequest(method, "/api/"+path, strings.NewReader(body))
+		req.RemoteAddr = remote
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s: HTTP %d, want %d", path, rec.Code, want)
+		}
+		return rec.Body.String()
+	}
+	request(phone, "status", "", 403)
+	request(phone, "remote", `{"approve":"192.168.1.4"}`, 403)
+	request(pc, "remote", `{"approve":"192.168.1.4"}`, 200)
+	for _, addr := range []string{pc, phone} {
+		body := request(addr, "status", "", 200)
+		for _, key := range []string{"private", "sub_url", "secret", "outbound", "test.invalid"} {
+			if strings.Contains(body, key) {
+				t.Fatalf("unexpected %s", key)
+			}
+		}
+		if !strings.Contains(body, "Tokyo") {
+			t.Fatal("node metadata missing")
+		}
+	}
+	request(phone, "logs", "", 403)
+	request(phone, "sub/update", "{}", 403)
+	request(phone, "node/select", `{"tag":"Missing"}`, 400)
+	if store.Get().SelectedTag != "Tokyo" || store.Get().Nodes[0].Outbound["password"] != "secret" {
+		t.Fatal("stored settings changed")
+	}
+	request(pc, "remote", `{"revoke":"192.168.1.4"}`, 200)
+	request(phone, "status", "", 403)
+}

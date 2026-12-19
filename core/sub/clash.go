@@ -39,7 +39,13 @@ func ParseClashYAML(raw []byte) ([]Node, error) {
 		}
 		tag = ensureUniqueTag(tag, seen)
 		ob["tag"] = tag
-		nodes = append(nodes, buildNodeMeta(tag, ob))
+		node := buildNodeMeta(tag, ob)
+		if udp, ok := p["udp"]; ok && !boolVal(udp) {
+			node.SupportsUDP = false
+			node.Category = "download"
+			node.Tags = []string{"仅TCP下载"}
+		}
+		nodes = append(nodes, node)
 	}
 	if len(nodes) == 0 {
 		return nil, errors.New("no supported proxy types in Clash YAML")

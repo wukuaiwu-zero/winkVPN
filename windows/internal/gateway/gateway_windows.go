@@ -150,7 +150,7 @@ func getBestInterface() (int, string) {
 }
 
 // PrepareBeforeStart ensures Windows Firewall rules and enables IPv4 forwarding on the LAN NIC.
-func (m *Manager) PrepareBeforeStart(ifIndex int, httpPort, proxyPort int) error {
+func (m *Manager) PrepareBeforeStart(ifIndex int, httpPort int) error {
 	if !IsAdmin() {
 		return fmt.Errorf("开启 Switch 透明网关需要管理员权限，请右键以管理员身份运行 WinkVPN")
 	}
@@ -160,14 +160,20 @@ func (m *Manager) PrepareBeforeStart(ifIndex int, httpPort, proxyPort int) error
 
 	if !m.rulesEnsured {
 		ensureFirewallRule("WinkVPN-Web-TCP", "TCP", httpPort)
-		ensureFirewallRule("WinkVPN-Proxy-TCP", "TCP", proxyPort)
-		ensureFirewallRule("WinkVPN-Proxy-UDP", "UDP", proxyPort)
 		ensureFirewallRule("WinkVPN-DNS-UDP", "UDP", 53)
 		ensureFirewallRule("WinkVPN-DNS-TCP", "TCP", 53)
 		m.rulesEnsured = true
 	}
 
 	if ifIndex > 0 {
+		// Do not disable forwarding on exit if it was already enabled.
+		row := windows.MibIpInterfaceRow{Family: windows.AF_INET, InterfaceIndex: uint32(ifIndex)}
+		if err := windows.GetIpInterfaceEntry(&row); err != nil {
+			return fmt.Errorf("无法读取网卡转发状态: %w", err)
+		}
+		if row.ForwardingEnabled != 0 {
+			return nil
+		}
 		if err := setIPv4Forwarding(ifIndex, true); err != nil {
 			return fmt.Errorf("开启物理网卡 IP 转发失败: %w", err)
 		}
@@ -207,7 +213,7 @@ func (m *Manager) EnableTunForwarding(isAlive func() bool) error {
 	return fmt.Errorf("等待 WinkTun 虚拟网卡就绪超时")
 }
 
-// Cleanup restores physical NIC IPv4 forwarding back to disabled.
+// Cleanup disables forwarding only on a physical NIC we enabled.
 func (m *Manager) Cleanup() {
 	m.mu.Lock()
 	idx := m.enabledIfIndex
@@ -225,7 +231,7 @@ func setIPv4Forwarding(ifIndex int, enabled bool) error {
 		state = "enabled"
 	}
 	cmd := exec.Command("netsh", "interface", "ipv4", "set", "interface",
-		strconv.Itoa(ifIndex), "forwarding="+state)
+		strconv.Itoa(ifIndex), "forwarding="+state, "store=active")
 	hideCmd(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
@@ -239,7 +245,7 @@ func ensureFirewallRule(name, proto string, port int) {
 	_ = del.Run()
 
 	add := exec.Command("netsh", "advfirewall", "firewall", "add", "rule",
-		"name="+name, "dir=in", "action=allow", "protocol="+proto, "localport="+strconv.Itoa(port))
+		"name="+name, "dir=in", "action=allow", "remoteip=localsubnet", "protocol="+proto, "localport="+strconv.Itoa(port))
 	hideCmd(add)
 	_ = add.Run()
 }

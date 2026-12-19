@@ -128,13 +128,13 @@ internal class RemoteTabViews {
         // State A: Offline / Sleeping WOL Wakeup Deck
         remoteOfflineDeck = ctx.makeObsidianDeck()
         remoteOfflineDeck.addView(TextView(ctx).apply {
-            text = "台式机离线或休眠中"
+            text = "尚未连接台式机"
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor(P.CABIN_TEXT))
         })
         remoteOfflineHint = TextView(ctx).apply {
-            text = "无需切换显示器信号源，一键唤醒后将自动连入控制台。"
+            text = "首次连接或手机 IP 变化时，请在电脑「手机遥控」确认地址。电脑休眠时可尝试一键唤醒。"
             textSize = 12.5f
             setTextColor(Color.parseColor(P.CABIN_MUTED))
             setLineSpacing(ctx.dp(2).toFloat(), 1f)
@@ -231,7 +231,7 @@ internal class RemoteTabViews {
             gravity = Gravity.CENTER_VERTICAL
         }
         natTopLine.addView(TextView(ctx).apply {
-            text = "NAT 等级"
+            text = "NAT 估计"
             textSize = 10.5f
             setTextColor(Color.parseColor(P.CABIN_MUTED))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))

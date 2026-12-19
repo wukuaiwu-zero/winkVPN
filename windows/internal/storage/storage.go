@@ -14,6 +14,7 @@ import (
 
 // Settings holds persisted WinkVPN user settings and cached subscription nodes.
 type Settings struct {
+	TrustedIPs     []string   `json:"trusted_ips,omitempty"`
 	SubURL         string     `json:"sub_url"`
 	SubFormat      string     `json:"sub_format,omitempty"`
 	Nodes          []sub.Node `json:"nodes"`
@@ -110,6 +111,7 @@ func (s *Store) Get() Settings {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	cp := s.settings
+	cp.TrustedIPs = append([]string(nil), cp.TrustedIPs...)
 	if len(s.settings.Nodes) > 0 {
 		cp.Nodes = make([]sub.Node, len(s.settings.Nodes))
 		copy(cp.Nodes, s.settings.Nodes)
@@ -121,20 +123,23 @@ func (s *Store) Get() Settings {
 func (s *Store) Update(fn func(*Settings)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	fn(&s.settings)
-	if s.settings.Mode == "" {
-		s.settings.Mode = config.ModeConsoleOnly
+	next := s.settings
+	next.Nodes = append([]sub.Node(nil), next.Nodes...)
+	next.TrustedIPs = append([]string(nil), next.TrustedIPs...)
+	fn(&next)
+	if next.Mode == "" {
+		next.Mode = config.ModeConsoleOnly
 	}
-	if s.settings.HTTPPort <= 0 {
-		s.settings.HTTPPort = 17890
+	if next.HTTPPort <= 0 {
+		next.HTTPPort = 17890
 	}
-	if s.settings.ProxyPort <= 0 {
-		s.settings.ProxyPort = 17891
+	if next.ProxyPort <= 0 {
+		next.ProxyPort = 17891
 	}
-	if s.settings.ClashAPIPort <= 0 {
-		s.settings.ClashAPIPort = 19090
+	if next.ClashAPIPort <= 0 {
+		next.ClashAPIPort = 19090
 	}
-	data, err := json.MarshalIndent(s.settings, "", "  ")
+	data, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -142,7 +147,11 @@ func (s *Store) Update(fn func(*Settings)) error {
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.filePath)
+	if err := os.Rename(tmp, s.filePath); err != nil {
+		return err
+	}
+	s.settings = next
+	return nil
 }
 
 // NowTimestamp returns formatted local time string.

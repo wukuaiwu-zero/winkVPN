@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// NATResult describes Switch-equivalent NAT type and UDP connectivity via the proxy.
+// NATResult describes a legacy NAT estimate and UDP connectivity via the proxy.
 type NATResult struct {
 	NATType      string `json:"nat_type"` // "NAT A", "NAT B", "NAT D", "NAT F"
 	Label        string `json:"label"`
@@ -138,21 +138,21 @@ func TestViaSOCKS5(ctx context.Context, socksAddr string, servers []string) NATR
 	if changeAck {
 		return NATResult{
 			NATType:      "NAT A",
-			Label:        "全锥形 NAT（联机最佳）",
+			Label:        "UDP 可用（收到变更请求响应）",
 			SupportsUDP:  true,
 			ExternalAddr: results[0].addr,
 			RTTMs:        avgRTT,
-			Detail:       fmt.Sprintf("两台 STUN 映射一致 (%s) 且通过跨 IP/端口回包测试", results[0].addr),
+			Detail:       fmt.Sprintf("两台 STUN 映射一致 (%s) ，实际 NAT 请在主机上确认", results[0].addr),
 		}
 	}
 
 	return NATResult{
 		NATType:      "NAT B",
-		Label:        "受限锥形 NAT（可正常联机）",
+		Label:        "UDP 可用（映射一致）",
 		SupportsUDP:  true,
 		ExternalAddr: results[0].addr,
 		RTTMs:        avgRTT,
-		Detail:       fmt.Sprintf("两台 STUN 映射一致 (%s)，可正常玩马车/怪猎联机", results[0].addr),
+		Detail:       fmt.Sprintf("两台 STUN 映射一致 (%s)，请在主机上复测 NAT 和联机", results[0].addr),
 	}
 }
 

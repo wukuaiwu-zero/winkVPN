@@ -1,281 +1,236 @@
-// --- Tabs ---
-function switchTab(tab) {
-  document.querySelectorAll(".nav-btn").forEach((b) => {
-    const on = b.dataset.tab === tab;
-    b.classList.toggle("active", on);
-    b.setAttribute("aria-selected", on ? "true" : "false");
-  });
-  document.querySelectorAll(".panel").forEach((p) => {
-    p.classList.toggle("active", p.id === `panel-${tab}`);
-  });
-  syncAllGliders();
-  if (tab === "settings") loadLogs();
+'use strict';
+async function poll() {
+  if (busy) return;
+  const seq = ++revision;
+  try {
+    const s = await api('status', undefined, 4500);
+    if (seq === revision) receive(s);
+  } catch (e) {
+    if (seq !== revision) return;
+    offline = true;
+    batch?.controller.abort();
+    $('notice').textContent = e.message;
+    $('notice').hidden = false;
+    render();
+    if (remote) document.querySelector('dialog[open]:not(#themes)')?.close();
+  }
 }
-
-document.querySelectorAll(".nav-btn").forEach((btn) => {
-  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-});
-
-// --- Filter ---
-document.querySelectorAll(".filter-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    state.filter = btn.dataset.filter;
-    document.querySelectorAll(".filter-btn").forEach((b) => {
-      b.classList.toggle("active", b === btn);
-    });
-    syncAllGliders();
-    renderNodes(state.status);
-  });
-});
-
-// --- Event Wiring ---
-$("openSwitchGuideBtn").onclick = () => openDialog($("switchGuideDialog"));
-$("cabinGuideLink").onclick = () => openDialog($("switchGuideDialog"));
-$("openRemoteQrBtn").onclick = () => openDialog($("remoteQrDialog"));
-if ($("exitAppBtn")) {
-  $("exitAppBtn").onclick = async () => {
-    const running = Boolean(state.status?.running);
-    const ok = await confirmAction({
-      title: "确认完全退出 WinkVPN？",
-      desc: running
-        ? "退出后将立即停止 Switch 加速，并关闭后台服务与系统托盘进程。"
-        : "将关闭 WinkVPN 后台服务与系统托盘进程。",
-      okText: "退出后台",
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await api("/api/exit", { method: "POST" });
-      showToast("WinkVPN 正在退出…", "info");
-      setTimeout(() => {
+async function watch() {
+  await poll();
+  if ($('remote').open) await refreshClients();
+  setTimeout(watch, 2000);
+}
+async function change(path, body = {}, message) {
+  if (busy || offline) return false;
+  busy = true;
+  revision++;
+  render();
+  try {
+    const s = await api(path, body, 32000);
+    if (s.net) receive(s);
+    if (message) toast(message);
+    return true;
+  } catch (e) {
+    toast(e.message);
+    return false;
+  } finally {
+    busy = false;
+    render();
+  }
+}
+async function selectNode(tag) {
+  if (tag === statusData.selected_tag) return;
+  if (statusData.running && !confirm('切换节点可能影响下载或联机，仍要切换到 ' + tag + ' 吗？')) return;
+  await change('node/select', { tag }, '已选择 ' + tag);
+}
+async function measure(rows) {
+  if (batch) {
+    batch.controller.abort();
+    return;
+  }
+  if (!statusData?.running) return toast('请先开启加速，再测节点延迟');
+  const controller = new AbortController();
+  batch = { controller, total: rows.length, done: 0 };
+  const count = scene === 'game' ? 3 : 1;
+  const queue = rows.slice();
+  async function worker() {
+    while (queue.length && !controller.signal.aborted) {
+      const { tag } = queue.shift();
+      const samples = [];
+      measurements.set(tag, { pending: true });
+      renderNodes();
+      for (let i = 0; i < count && !controller.signal.aborted; i++) {
         try {
-          window.close();
+          const result = await api(
+            'node/test-delay?tag=' + encodeURIComponent(tag),
+            undefined,
+            8000,
+            controller.signal,
+          );
+          if (Number.isFinite(result.delay_ms)) samples.push(result.delay_ms);
         } catch {
-          /* ignore */
+          /* Count failed probes separately. */
         }
-      }, 220);
-    } catch (e) {
-      showToast(e.message, "error");
-    }
-  };
-}
-
-$("lanUrlIco").innerHTML = ICON_COPY;
-$("macIco").innerHTML = ICON_COPY;
-$("lanUrlBtn").onclick = () => copyText($("lanUrlText").textContent, $("lanUrlIco"));
-$("macCopyBtn").onclick = () => copyText($("macText").textContent, $("macIco"));
-
-// --- Theme Switcher ---
-$("themeToggleBtn").onclick = () => {
-  const next = toggleTheme();
-  syncAllGliders(true);
-  showToast(`已切换至 ${THEME_LABELS[next]} 主题`, "success");
-};
-
-document.querySelectorAll("[data-theme-choice]").forEach((card) => {
-  card.addEventListener("click", () => {
-    const choice = card.dataset.themeChoice;
-    applyTheme(choice, true);
-    syncAllGliders(true);
-    showToast(`已切换至 ${THEME_LABELS[state.theme]} 主题`, "success");
-  });
-});
-
-$("boostBtn").onclick = async () => {
-  const btn = $("boostBtn");
-  btn.disabled = true;
-  try {
-    const running = Boolean(state.status?.running);
-    const next = await api(running ? "/api/boost/stop" : "/api/boost/start", { method: "POST" });
-    renderStatus(next);
-    if (typeof triggerQuantumSurge === "function") triggerQuantumSurge();
-    if (running) {
-      showToast("已停止 Switch 加速", "success");
-    } else if (next.dns_port_busy) {
-      showToast("加速已开启（53 端口被占用，已自动由 WinkTun 接管公网 DNS）", "info");
-    } else {
-      showToast("Switch 透明网关已开启", "success");
-    }
-  } catch (e) {
-    showToast(e.message, "error");
-  } finally {
-    btn.disabled = false;
-  }
-};
-
-$("testNatBtn").onclick = async () => {
-  const btn = $("testNatBtn");
-  btn.disabled = true;
-  const label = btn.querySelector("span");
-  const prev = label.textContent;
-  label.textContent = "检测中…";
-  try {
-    const next = await api("/api/node/test-nat", { method: "POST" });
-    renderStatus(next);
-    showToast(`NAT 检测完成：${next.nat?.nat_type || "未知"}`, "success");
-  } catch (e) {
-    showToast(e.message, "error");
-  } finally {
-    label.textContent = prev;
-    btn.disabled = false;
-  }
-};
-
-$("testAllBtn").onclick = async () => {
-  const nodes = Array.isArray(state.status?.nodes) ? state.status.nodes : [];
-  const targets = state.filter === "gaming" ? nodes.filter((n) => n.supports_udp || n.category === "gaming") : nodes;
-  if (!targets.length) {
-    showToast("暂无可测速节点", "info");
-    return;
-  }
-  if (!state.status?.running) {
-    showToast("请先开启加速后再批量测速", "info");
-    return;
-  }
-
-  const btn = $("testAllBtn");
-  const label = btn.querySelector("span");
-  btn.disabled = true;
-  label.textContent = "测速中…";
-
-  await Promise.all(
-    targets.map(async (n) => {
-      try {
-        const res = await api(`/api/node/test-delay?tag=${encodeURIComponent(n.tag)}`);
-        state.delays[n.tag] = res.delay_ms;
-      } catch {
-        state.delays[n.tag] = -1;
       }
-      state.lastNodeKey = "";
-      renderNodes(state.status);
-    })
-  );
-
-  renderStatus(state.status);
-  label.textContent = "批量测速";
-  btn.disabled = false;
-  showToast(`已完成 ${targets.length} 个节点测速`, "success");
-};
-
-document.querySelectorAll("[data-mode]").forEach((btn) => {
-  btn.addEventListener("click", async () => {
-    const mode = btn.dataset.mode;
-    try {
-      const next = await api("/api/settings", {
-        method: "POST",
-        body: JSON.stringify({ mode }),
+      if (controller.signal.aborted) {
+        measurements.delete(tag);
+        return;
+      }
+      samples.sort((a, b) => a - b);
+      const n = samples.length;
+      const median = n
+        ? Math.round((samples[Math.floor(n / 2)] + samples[Math.floor((n - 1) / 2)]) / 2)
+        : null;
+      measurements.set(tag, {
+        delay: median,
+        spread: n >= 2 ? samples[n - 1] - samples[0] : null,
+        count: n,
+        total: count,
       });
-      renderStatus(next);
-      showToast(mode === "console_only" ? "已切换为「仅 Switch」分流" : "已切换为「全局规则」分流", "success");
-    } catch (e) {
-      showToast(e.message, "error");
+      batch.done++;
+      renderNodes();
     }
-  });
-});
-
-$("saveSubBtn").onclick = async () => {
-  const url = $("subUrlInput").value.trim();
-  if (!url) {
-    showToast("请先填写订阅链接", "error");
-    return;
   }
-  const btn = $("saveSubBtn");
-  btn.disabled = true;
-  btn.textContent = "正在更新订阅…";
   try {
-    const next = await api("/api/sub/update", {
-      method: "POST",
-      body: JSON.stringify({ sub_url: url }),
-    });
-    state.delays = {};
-    state.lastNodeKey = "";
-    renderStatus(next);
-    showToast(`订阅已更新，共解析 ${next.nodes?.length || 0} 个节点`, "success");
-  } catch (e) {
-    showToast(e.message, "error");
+    await Promise.all(Array.from({ length: Math.min(4, rows.length) }, worker));
   } finally {
-    btn.disabled = false;
-    btn.textContent = "保存并更新订阅";
+    batch = null;
+    if (!offline) renderNodes();
   }
-};
-
-$("autoStartToggle").onchange = async (ev) => {
-  const enabled = ev.target.checked;
-  try {
-    const next = await api("/api/autostart", {
-      method: "POST",
-      body: JSON.stringify({ enabled }),
-    });
-    renderStatus(next);
-    showToast(enabled ? "已开启开机静默自启" : "已关闭开机自启", "success");
-  } catch (e) {
-    ev.target.checked = !enabled;
-    showToast(e.message, "error");
-  }
-};
-
-$("elevateBtn").onclick = async () => {
-  try {
-    await api("/api/elevate", { method: "POST" });
-    showToast("请在系统弹出的 UAC 窗口中点击「是」", "info");
-  } catch (e) {
-    showToast(e.message, "error");
-  }
-};
-
-$("sleepBtn").onclick = async () => {
-  const ok = await confirmAction({
-    title: "确认让台式机立即休眠？",
-    desc: "台式机将立刻进入睡眠状态并断开远程连接；之后可通过手机端 WOL 一键唤醒。",
-    okText: "立即休眠",
-    danger: false,
-  });
-  if (!ok) return;
-  try {
-    await api("/api/power", { method: "POST", body: JSON.stringify({ action: "sleep" }) });
-    showToast("休眠指令已发送", "success");
-  } catch (e) {
-    showToast(e.message, "error");
-  }
-};
-
-$("shutdownBtn").onclick = async () => {
-  const ok = await confirmAction({
-    title: "确认 60 秒后关闭台式机？",
-    desc: "发送后将开始 60 秒倒计时关机；倒计时内随时可以点击「取消关机」撤回。",
-    okText: "60秒后关机",
-    danger: true,
-  });
-  if (!ok) return;
-  try {
-    await api("/api/power", { method: "POST", body: JSON.stringify({ action: "shutdown" }) });
-    showToast("已设置 60 秒后关机", "info");
-  } catch (e) {
-    showToast(e.message, "error");
-  }
-};
-
-$("cancelShutdownBtn").onclick = async () => {
-  try {
-    await api("/api/power", { method: "POST", body: JSON.stringify({ action: "cancel-shutdown" }) });
-    showToast("已取消定时关机", "success");
-  } catch (e) {
-    showToast(e.message, "error");
-  }
-};
-
-$("copyLogsBtn").onclick = () => copyText($("logBox").textContent);
-$("refreshLogsBtn").onclick = loadLogs;
-
-window.addEventListener("resize", () => syncAllGliders(true));
-if (typeof ResizeObserver === "function") {
-  const ro = new ResizeObserver(() => syncAllGliders(true));
-  document.querySelectorAll("[data-tab-bar], [data-filter-bar]").forEach((el) => ro.observe(el));
 }
+$('batch').onclick = () => measure(filteredNodes());
+$('search').oninput = () => {
+  renderNodes();
+  $('nodes').scrollTop = 0;
+};
+all('[data-scene]').forEach(
+  b =>
+    (b.onclick = () => {
+      if (b.dataset.scene === scene) return;
+      batch?.controller.abort();
+      scene = b.dataset.scene;
+      sortBy = 'default';
+      reversed = false;
+      $('search').value = '';
+      $('nodes').scrollTop = 0;
+      render();
+    }),
+);
+all('[data-sort]').forEach(
+  b =>
+    (b.onclick = () => {
+      reversed = sortBy === b.dataset.sort && !reversed;
+      sortBy = b.dataset.sort;
+      renderNodes();
+      $('nodes').scrollTop = 0;
+    }),
+);
+$('boost').onclick = async () => {
+  const s = statusData;
+  if (s.running) {
+    batch?.controller.abort();
+    await change('boost/stop', {}, '网关已停止，主机请切回日常 Wi-Fi');
+  } else if (!selected()) {
+    if (remote) return toast('请先在电脑上导入订阅');
+    openSheet('settings');
+  } else if (scene === 'game' && !selected().supports_udp) {
+    $('nodes').querySelector('.pick')?.focus();
+    toast('请在列表中选择支持 UDP 的线路');
+  } else if (s.net.platform === 'windows' && !s.net.is_admin) {
+    if (remote) return toast('请在电脑上以管理员身份重启 WinkVPN');
+    if (confirm('开启网关需要管理员权限，立即重启 WinkVPN？')) $('admin').click();
+  } else await change('boost/start');
+};
+$('probe').onclick = () => change('node/test-nat', {}, 'UDP 检测已完成');
 
-applyTheme(resolveInitialTheme(), false);
-applyEnvironmentChrome();
-syncAllGliders(true);
-requestAnimationFrame(() => syncAllGliders(true));
-refreshStatus();
-setInterval(refreshStatus, 2000);
+async function loadLogs() {
+  try {
+    const { logs } = await api('logs');
+    $('lines').textContent = logs.join('\n') || '暂无日志';
+    $('lines').scrollTop = $('lines').scrollHeight;
+  } catch (e) {
+    toast(e.message);
+  }
+}
+async function refreshClients(body) {
+  try {
+    const { trusted, pending } = await api('remote', body);
+    $('clients').replaceChildren();
+    function client(ip, allowed) {
+      const row = element('div', ip);
+      row.append(
+        button(
+          allowed ? '撤销授权' : '允许此地址',
+          () => refreshClients(allowed ? { revoke: ip } : { approve: ip }),
+          allowed ? 'danger' : 'primary',
+        ),
+      );
+      $('clients').append(row);
+    }
+    if (pending) client(pending, false);
+    for (const ip of trusted || []) client(ip, true);
+    if (!pending && !trusted?.length) $('clients').textContent = '等待手机访问…';
+  } catch (e) {
+    toast(e.message);
+  }
+}
+function openSheet(id) {
+  if (offline && id !== 'themes') return toast('请先连接电脑');
+  document.querySelector('dialog[open]')?.close();
+  $(id).showModal();
+  $(id).scrollTop = 0;
+  if (id === 'settings') {
+    $('mode').value = statusData.mode;
+    $('ip').value = statusData.custom_switch_ip || '';
+    $('ip').placeholder = statusData.net.suggested_ns_ip || '自动建议';
+  } else if (id === 'remote') {
+    const net = statusData.net;
+    const address = 'http://' + net.pc_ip + ':' + statusData.http_port;
+    $('qr').innerHTML = net.pc_ip ? window.renderQRSvg(address, 180) : '';
+    $('address').textContent = net.pc_ip ? address + ' · MAC ' + net.mac : '未获取到局域网地址';
+    refreshClients();
+  } else if (id === 'logs') loadLogs();
+}
+all('[data-open]').forEach(b => (b.onclick = () => openSheet(b.dataset.open)));
+$('refreshLogs').onclick = loadLogs;
+$('copyLogs').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($('lines').textContent);
+    toast('日志已复制');
+  } catch {
+    toast('复制失败，请手动选择文本');
+  }
+};
+$('subscription').onsubmit = async e => {
+  e.preventDefault();
+  if (await change('sub/update', { sub_url: $('url').value.trim() }, '订阅已更新')) {
+    $('url').value = '';
+    $('search').value = '';
+    rowCache.clear();
+    measurements.clear();
+    renderNodes();
+  }
+};
+$('gateway').onsubmit = async e => {
+  e.preventDefault();
+  await change(
+    'settings',
+    { mode: $('mode').value, custom_switch_ip: $('ip').value.trim() },
+    '网关设置已保存',
+  );
+};
+$('auto').onchange = () => change('autostart', { enabled: $('auto').checked }, '自启设置已更新');
+$('admin').onclick = () => change('elevate', {}, '请在 Windows 中确认授权');
+$('exit').onclick = async () => {
+  if (confirm('退出后台将停止加速，请先将主机切回日常 Wi-Fi。确定退出？') && (await change('exit')))
+    window.close();
+};
+all('[data-power]').forEach(
+  b =>
+    (b.onclick = () => {
+      const action = b.dataset.power;
+      if (action === 'cancel-shutdown' || confirm('确定让电脑' + b.textContent + '？'))
+        change('power', { action }, '指令已发送');
+    }),
+);
+watch();
