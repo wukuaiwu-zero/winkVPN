@@ -1,9 +1,30 @@
 package gateway
 
 import (
+	"errors"
 	"fmt"
 	"net"
 )
+
+// ErrCoreExited indicates that the sing-box process exited before WinkTun became ready.
+var ErrCoreExited = errors.New("sing-box 进程已提前退出")
+
+// ProbeDNSBind checks whether both UDP and TCP port 53 can be bound on the given IPv4 address.
+func ProbeDNSBind(ip string) error {
+	addr := net.JoinHostPort(ip, "53")
+	pc, err := net.ListenPacket("udp4", addr)
+	if err != nil {
+		return err
+	}
+	_ = pc.Close()
+
+	ln, err := net.Listen("tcp4", addr)
+	if err != nil {
+		return err
+	}
+	_ = ln.Close()
+	return nil
+}
 
 // NetInfo describes the local host's LAN configuration for Switch & mobile remote setup.
 type NetInfo struct {

@@ -1,8 +1,10 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 
 	"winkvpn/core/config"
@@ -18,10 +20,12 @@ type Controller struct {
 	mu      sync.Mutex
 	store   *storage.Store
 	runner  *runner.Runner
-	gateway *gateway.Manager
-	lastNAT *stun.NATResult
-	onState func(running bool, node string)
-	onExit  func()
+	gateway     *gateway.Manager
+	lastNAT     *stun.NATResult
+	dnsPortBusy bool
+	dnsNote     string
+	onState     func(running bool, node string)
+	onExit      func()
 }
 
 // StatusResponse is returned by /api/status and state-mutating endpoints.
@@ -40,6 +44,8 @@ type StatusResponse struct {
 	Traffic     runner.TrafficStats `json:"traffic"`
 	Net         gateway.NetInfo     `json:"net"`
 	NAT         *stun.NATResult     `json:"nat,omitempty"`
+	DNSPortBusy bool                `json:"dns_port_busy,omitempty"`
+	DNSNote     string              `json:"dns_note,omitempty"`
 }
 
 func NewController(store *storage.Store, run *runner.Runner, gw *gateway.Manager, onState func(bool, string), onExit func()) *Controller {
@@ -59,16 +65,24 @@ func (c *Controller) Status() StatusResponse {
 		netInfo.SuggestedNSIP = st.CustomSwitchIP
 	}
 
+	running := c.runner.IsRunning()
+
 	c.mu.Lock()
 	var natCopy *stun.NATResult
 	if c.lastNAT != nil {
 		cp := *c.lastNAT
 		natCopy = &cp
 	}
+	var dnsPortBusy bool
+	var dnsNote string
+	if running {
+		dnsPortBusy = c.dnsPortBusy
+		dnsNote = c.dnsNote
+	}
 	c.mu.Unlock()
 
 	return StatusResponse{
-		Running:     c.runner.IsRunning(),
+		Running:     running,
 		StartedAt:   c.runner.StartedAtUnix(),
 		SubURL:      st.SubURL,
 		SubFormat:   st.SubFormat,
@@ -82,6 +96,8 @@ func (c *Controller) Status() StatusResponse {
 		Traffic:     c.runner.Traffic(),
 		Net:         netInfo,
 		NAT:         natCopy,
+		DNSPortBusy: dnsPortBusy,
+		DNSNote:     dnsNote,
 	}
 }
 
@@ -94,13 +110,32 @@ func (c *Controller) StartBoost() error {
 	netInfo, _ := c.gateway.InspectLAN()
 	isWin := runtime.GOOS == "windows"
 
+	var dnsListen string
+	enableDNS := isWin
+	var dnsPortBusy bool
+	var dnsNote string
+
+	if isWin {
+		dnsListen = strings.TrimSpace(netInfo.PCIP)
+		if dnsListen == "" {
+			dnsListen = "0.0.0.0"
+		}
+		if err := gateway.ProbeDNSBind(dnsListen); err != nil {
+			enableDNS = false
+			dnsPortBusy = true
+			dnsNote = fmt.Sprintf("本机 53 端口 (%s:53) 已被其他程序占用，已自动跳过本地 DNS 监听并由 WinkTun 接管公网 DNS（建议 Switch 首选 DNS 设为 223.5.5.5）", dnsListen)
+			c.runner.AppendLog(fmt.Sprintf("[WinkVPN] 警告: %s (详情: %v)", dnsNote, err))
+		}
+	}
+
 	cfgBytes, err := config.BuildGatewayConfig(config.GatewayOptions{
 		Nodes:        st.Nodes,
 		SelectedTag:  st.SelectedTag,
 		Mode:         st.Mode,
 		ProxyPort:    st.ProxyPort,
 		ClashAPIPort: st.ClashAPIPort,
-		EnableDNS:    isWin,
+		EnableDNS:    enableDNS,
+		DNSListen:    dnsListen,
 		EnableTUN:    isWin,
 		LogLevel:     "info",
 	})
@@ -120,15 +155,24 @@ func (c *Controller) StartBoost() error {
 	}
 
 	if isWin {
-		if err := c.gateway.EnableTunForwarding(); err != nil {
+		if err := c.gateway.EnableTunForwarding(c.runner.IsRunning); err != nil {
+			detail := c.runner.LastErrorLine()
 			_ = c.runner.Stop()
 			c.gateway.Cleanup()
+			if errors.Is(err, gateway.ErrCoreExited) {
+				if detail != "" {
+					return fmt.Errorf("sing-box 启动失败: %s", detail)
+				}
+				return fmt.Errorf("sing-box 启动后异常退出，请查看运行日志")
+			}
 			return err
 		}
 	}
 
 	c.mu.Lock()
 	c.lastNAT = nil
+	c.dnsPortBusy = dnsPortBusy
+	c.dnsNote = dnsNote
 	c.mu.Unlock()
 
 	if c.onState != nil {
@@ -142,6 +186,8 @@ func (c *Controller) StopBoost() error {
 	c.gateway.Cleanup()
 	c.mu.Lock()
 	c.lastNAT = nil
+	c.dnsPortBusy = false
+	c.dnsNote = ""
 	c.mu.Unlock()
 	if c.onState != nil {
 		c.onState(false, "")

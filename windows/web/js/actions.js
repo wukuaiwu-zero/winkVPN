@@ -62,7 +62,13 @@ $("boostBtn").onclick = async () => {
     const next = await api(running ? "/api/boost/stop" : "/api/boost/start", { method: "POST" });
     renderStatus(next);
     if (typeof triggerQuantumSurge === "function") triggerQuantumSurge();
-    showToast(running ? "已停止 Switch 加速" : "Switch 透明网关已开启", "success");
+    if (running) {
+      showToast("已停止 Switch 加速", "success");
+    } else if (next.dns_port_busy) {
+      showToast("加速已开启（53 端口被占用，已自动由 WinkTun 接管公网 DNS）", "info");
+    } else {
+      showToast("Switch 透明网关已开启", "success");
+    }
   } catch (e) {
     showToast(e.message, "error");
   } finally {

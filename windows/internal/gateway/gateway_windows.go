@@ -177,17 +177,32 @@ func (m *Manager) PrepareBeforeStart(ifIndex int, httpPort, proxyPort int) error
 }
 
 // EnableTunForwarding waits briefly for WinkTun to appear and enables IPv4 forwarding on it.
-func (m *Manager) EnableTunForwarding() error {
-	deadline := time.Now().Add(5 * time.Second)
+// If isAlive returns false before WinkTun is ready, ErrCoreExited is returned immediately.
+func (m *Manager) EnableTunForwarding(isAlive func() bool) error {
+	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
+		if isAlive != nil && !isAlive() {
+			return ErrCoreExited
+		}
 		iface, err := net.InterfaceByName("WinkTun")
 		if err == nil && iface != nil {
+			// Pause briefly to catch immediate post-TUN inbound crashes (e.g. dns-in bind failure).
+			time.Sleep(250 * time.Millisecond)
+			if isAlive != nil && !isAlive() {
+				return ErrCoreExited
+			}
 			if err := setIPv4Forwarding(iface.Index, true); err != nil {
+				if isAlive != nil && !isAlive() {
+					return ErrCoreExited
+				}
 				return fmt.Errorf("开启 WinkTun 转发失败: %w", err)
 			}
 			return nil
 		}
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond)
+	}
+	if isAlive != nil && !isAlive() {
+		return ErrCoreExited
 	}
 	return fmt.Errorf("等待 WinkTun 虚拟网卡就绪超时")
 }

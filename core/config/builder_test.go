@@ -71,6 +71,7 @@ func TestBuildGatewayConfig(t *testing.T) {
 		ProxyPort:    17891,
 		ClashAPIPort: 19090,
 		EnableDNS:    true,
+		DNSListen:    "192.168.1.10",
 		EnableTUN:    true,
 	})
 	if err != nil {
@@ -83,6 +84,70 @@ func TestBuildGatewayConfig(t *testing.T) {
 	}
 	if parsed["route"] == nil || parsed["dns"] == nil || parsed["inbounds"] == nil {
 		t.Fatalf("missing top-level sections")
+	}
+
+	inbounds := parsed["inbounds"].([]any)
+	var foundDNS bool
+	for _, rawIn := range inbounds {
+		in := rawIn.(map[string]any)
+		if in["tag"] == "dns-in" {
+			foundDNS = true
+			if in["listen"] != "192.168.1.10" {
+				t.Fatalf("expected dns-in listen 192.168.1.10, got %v", in["listen"])
+			}
+			if int(in["listen_port"].(float64)) != 53 {
+				t.Fatalf("expected dns-in listen_port 53, got %v", in["listen_port"])
+			}
+		}
+	}
+	if !foundDNS {
+		t.Fatalf("expected dns-in inbound when EnableDNS=true")
+	}
+
+	route := parsed["route"].(map[string]any)
+	rules := route["rules"].([]any)
+	var foundDNSInboundRule bool
+	for _, rawRule := range rules {
+		rule := rawRule.(map[string]any)
+		if rule["inbound"] == "dns-in" && rule["action"] == "hijack-dns" {
+			foundDNSInboundRule = true
+		}
+	}
+	if !foundDNSInboundRule {
+		t.Fatalf("expected hijack-dns rule for dns-in")
+	}
+
+	// Verify EnableDNS=false omits dns-in while retaining protocol dns hijack rule.
+	dataNoDNS, err := BuildGatewayConfig(GatewayOptions{
+		Nodes:        sampleNodes(),
+		SelectedTag:  "🇯🇵 日本5",
+		Mode:         ModeConsoleOnly,
+		ProxyPort:    17891,
+		ClashAPIPort: 19090,
+		EnableDNS:    false,
+		EnableTUN:    true,
+	})
+	if err != nil {
+		t.Fatalf("BuildGatewayConfig (no DNS) failed: %v", err)
+	}
+	var parsedNoDNS map[string]any
+	if err := json.Unmarshal(dataNoDNS, &parsedNoDNS); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	for _, rawIn := range parsedNoDNS["inbounds"].([]any) {
+		if rawIn.(map[string]any)["tag"] == "dns-in" {
+			t.Fatalf("did not expect dns-in inbound when EnableDNS=false")
+		}
+	}
+	var foundProtoDNSHijack bool
+	for _, rawRule := range parsedNoDNS["route"].(map[string]any)["rules"].([]any) {
+		rule := rawRule.(map[string]any)
+		if rule["protocol"] == "dns" && rule["action"] == "hijack-dns" {
+			foundProtoDNSHijack = true
+		}
+	}
+	if !foundProtoDNSHijack {
+		t.Fatalf("expected protocol dns hijack-dns rule when EnableDNS=false")
 	}
 }
 
@@ -121,6 +186,7 @@ func TestSingBoxCheckSchema(t *testing.T) {
 		ProxyPort:    17891,
 		ClashAPIPort: 19090,
 		EnableDNS:    true,
+		DNSListen:    "192.168.1.10",
 		EnableTUN:    true,
 	})
 	if err != nil {
@@ -132,6 +198,26 @@ func TestSingBoxCheckSchema(t *testing.T) {
 	}
 	if out, err := exec.Command(sbPath, "check", "-c", gwFile).CombinedOutput(); err != nil {
 		t.Fatalf("sing-box check gateway.json failed: %v\n%s", err, string(out))
+	}
+
+	gwNoDNS, err := BuildGatewayConfig(GatewayOptions{
+		Nodes:        sampleNodes(),
+		SelectedTag:  "🇯🇵 日本5",
+		Mode:         ModeConsoleOnly,
+		ProxyPort:    17891,
+		ClashAPIPort: 19090,
+		EnableDNS:    false,
+		EnableTUN:    true,
+	})
+	if err != nil {
+		t.Fatalf("BuildGatewayConfig (no DNS) failed: %v", err)
+	}
+	gwNoDNSFile := filepath.Join(tmpDir, "gateway-nodns.json")
+	if err := os.WriteFile(gwNoDNSFile, gwNoDNS, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(sbPath, "check", "-c", gwNoDNSFile).CombinedOutput(); err != nil {
+		t.Fatalf("sing-box check gateway-nodns.json failed: %v\n%s", err, string(out))
 	}
 
 	px, err := BuildProxyConfig(ProxyOptions{

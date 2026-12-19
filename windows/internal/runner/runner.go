@@ -12,12 +12,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 )
 
 const maxLogLines = 250
+
+var ansiEscapeRe = regexp.MustCompile("\x1b\\[[0-9;]*[a-zA-Z]")
+
+func stripANSI(s string) string {
+	return ansiEscapeRe.ReplaceAllString(s, "")
+}
 
 // TrafficStats holds live upload/download speeds in bytes per second.
 type TrafficStats struct {
@@ -34,6 +41,7 @@ type Runner struct {
 	cmd          *exec.Cmd
 	running      bool
 	startedAt    time.Time
+	done         chan struct{}
 	cancelWatch  context.CancelFunc
 	traffic      TrafficStats
 	logs         []string
@@ -105,24 +113,35 @@ func (r *Runner) Start(cfgJSON []byte, clashAPIPort int) error {
 	}
 
 	watchCtx, cancelWatch := context.WithCancel(context.Background())
+	done := make(chan struct{})
 	r.cmd = cmd
 	r.running = true
 	r.startedAt = time.Now()
 	r.clashAPIPort = clashAPIPort
+	r.done = done
 	r.cancelWatch = cancelWatch
 	r.traffic = TrafficStats{}
 	r.appendLogLocked(fmt.Sprintf("[WinkVPN] sing-box 已启动 (PID=%d)", cmd.Process.Pid))
 	r.mu.Unlock()
 
-	go r.consumeLogs(stdout)
-	go r.consumeLogs(stderr)
+	var logWG sync.WaitGroup
+	logWG.Add(2)
+	go r.consumeLogs(stdout, &logWG)
+	go r.consumeLogs(stderr, &logWG)
 	go r.watchTraffic(watchCtx, clashAPIPort)
-	go r.waitProcess(cmd)
+	go r.waitProcess(cmd, &logWG, done)
 
 	// Wait briefly to confirm it didn't crash immediately on bind/TUN creation.
 	time.Sleep(450 * time.Millisecond)
 	if !r.IsRunning() {
-		return fmt.Errorf("sing-box 启动后立即退出，请检查日志或确认是否拥有管理员权限:\n%s", r.LastErrorLine())
+		select {
+		case <-done:
+		case <-time.After(500 * time.Millisecond):
+		}
+		if detail := r.LastErrorLine(); detail != "" {
+			return fmt.Errorf("sing-box 启动失败: %s", detail)
+		}
+		return fmt.Errorf("sing-box 启动后立即退出，请检查日志或确认是否拥有管理员权限")
 	}
 	return nil
 }
@@ -137,6 +156,7 @@ func (r *Runner) Stop() error {
 		return nil
 	}
 	cmd := r.cmd
+	done := r.done
 	if r.cancelWatch != nil {
 		r.cancelWatch()
 	}
@@ -148,6 +168,12 @@ func (r *Runner) Stop() error {
 
 	if cmd.Process != nil {
 		_ = cmd.Process.Kill()
+	}
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
 	}
 	return nil
 }
@@ -185,16 +211,43 @@ func (r *Runner) Logs() []string {
 	return out
 }
 
-// LastErrorLine returns the last non-empty log line for diagnostics.
+// LastErrorLine returns the most relevant error line from the latest sing-box run.
 func (r *Runner) LastErrorLine() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	startIdx := 0
 	for i := len(r.logs) - 1; i >= 0; i-- {
-		if strings.TrimSpace(r.logs[i]) != "" {
-			return r.logs[i]
+		if strings.Contains(r.logs[i], "[WinkVPN] sing-box 已启动") {
+			startIdx = i + 1
+			break
 		}
 	}
-	return ""
+
+	var fallbackCore string
+	var fallbackAny string
+	for i := len(r.logs) - 1; i >= startIdx; i-- {
+		line := strings.TrimSpace(stripANSI(r.logs[i]))
+		if line == "" {
+			continue
+		}
+		if fallbackAny == "" {
+			fallbackAny = line
+		}
+		if strings.HasPrefix(line, "[WinkVPN]") {
+			continue
+		}
+		if fallbackCore == "" {
+			fallbackCore = line
+		}
+		upper := strings.ToUpper(line)
+		if strings.Contains(upper, "FATAL") || strings.Contains(upper, "ERROR") {
+			return line
+		}
+	}
+	if fallbackCore != "" {
+		return fallbackCore
+	}
+	return fallbackAny
 }
 
 // SwitchNode switches the active proxy node via Clash API without restarting TUN.
@@ -261,17 +314,20 @@ func (r *Runner) TestDelay(ctx context.Context, tag string) (int, error) {
 	return res.Delay, nil
 }
 
-func (r *Runner) consumeLogs(rc io.ReadCloser) {
+func (r *Runner) consumeLogs(rc io.ReadCloser, wg *sync.WaitGroup) {
+	defer wg.Done()
 	defer rc.Close()
 	scanner := bufio.NewScanner(rc)
 	buf := make([]byte, 0, 16*1024)
 	scanner.Buffer(buf, 256*1024)
 	for scanner.Scan() {
-		r.appendLog(scanner.Text())
+		r.appendLog(stripANSI(scanner.Text()))
 	}
 }
 
-func (r *Runner) waitProcess(cmd *exec.Cmd) {
+func (r *Runner) waitProcess(cmd *exec.Cmd, logWG *sync.WaitGroup, done chan struct{}) {
+	defer close(done)
+	logWG.Wait()
 	err := cmd.Wait()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -327,6 +383,11 @@ func (r *Runner) watchTraffic(ctx context.Context, port int) {
 		case <-time.After(800 * time.Millisecond):
 		}
 	}
+}
+
+// AppendLog adds a diagnostic line to the runner log buffer.
+func (r *Runner) AppendLog(line string) {
+	r.appendLog(line)
 }
 
 func (r *Runner) appendLog(line string) {

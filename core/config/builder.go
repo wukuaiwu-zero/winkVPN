@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"winkvpn/core/sub"
 )
@@ -20,7 +21,8 @@ type GatewayOptions struct {
 	Mode         string // "console_only" (default) or "global_rule"
 	ProxyPort    int    // mixed inbound port for local STUN test & HTTP fallback (default 17891)
 	ClashAPIPort int    // Clash API port (default 19090)
-	EnableDNS    bool   // bind 0.0.0.0:53 direct inbound for Switch DNS hijack (default true)
+	EnableDNS    bool   // bind direct DNS inbound on port 53 for Switch DNS hijack (default true)
+	DNSListen    string // IP address to bind dns-in (defaults to "0.0.0.0" when empty)
 	EnableTUN    bool   // enable WinkTun gvisor TUN inbound (default true)
 	LogLevel     string // info, warn, error
 }
@@ -81,10 +83,14 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 		})
 	}
 	if opts.EnableDNS {
+		dnsListen := strings.TrimSpace(opts.DNSListen)
+		if dnsListen == "" {
+			dnsListen = "0.0.0.0"
+		}
 		inbounds = append(inbounds, map[string]any{
 			"type":        "direct",
 			"tag":         "dns-in",
-			"listen":      "0.0.0.0",
+			"listen":      dnsListen,
 			"listen_port": 53,
 		})
 	}

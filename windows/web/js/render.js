@@ -141,8 +141,8 @@ function renderStatus(st) {
   $("ipVal").textContent = nsIp;
   $("maskVal").textContent = mask;
   $("gwVal").textContent = pcIp;
-  $("dns1Val").textContent = pcIp;
-  $("dns2Val").textContent = "223.5.5.5";
+  $("dns1Val").textContent = st.dns_port_busy ? "223.5.5.5" : pcIp;
+  $("dns2Val").textContent = st.dns_port_busy ? "1.1.1.1" : "223.5.5.5";
 
   // Remote QR modal
   const lanUrl = pcIp !== "--" ? `http://${pcIp}:${st.http_port || 17890}` : `http://127.0.0.1:${st.http_port || 17890}`;

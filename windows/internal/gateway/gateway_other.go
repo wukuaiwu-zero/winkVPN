@@ -70,7 +70,7 @@ func (m *Manager) PrepareBeforeStart(ifIndex int, httpPort, proxyPort int) error
 	return nil
 }
 
-func (m *Manager) EnableTunForwarding() error {
+func (m *Manager) EnableTunForwarding(isAlive func() bool) error {
 	return nil
 }
 
