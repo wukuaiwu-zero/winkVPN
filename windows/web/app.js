@@ -1,7 +1,9 @@
 const ICON_COPY = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none"><rect x="5.5" y="5.5" width="7.5" height="8" rx="1.6" stroke="currentColor" stroke-width="1.35"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" stroke="currentColor" stroke-width="1.35"/></svg>`;
-const ICON_CHECK = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none"><path d="M3.5 8.5l3 3 6-6.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ICON_CHECK = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none"><path d="M3.5 8.5l3 3 6-6.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-const SPARK_POINTS = 28;
+const isLanRemote =
+  !["127.0.0.1", "localhost", "::1"].includes(location.hostname) ||
+  new URLSearchParams(location.search).get("remote") === "1";
 
 const state = {
   status: null,
@@ -9,206 +11,247 @@ const state = {
   delays: {}, // tag -> number (ms) or -1
   lastQRUrl: "",
   lastNodeKey: "",
-  activeTabIdx: 0,
-  downHistory: new Array(SPARK_POINTS).fill(0),
-  upHistory: new Array(SPARK_POINTS).fill(0),
 };
 
 const $ = (id) => document.getElementById(id);
 
-// --- Modern Web Guidance: feature-detected dialog exit & light-dismiss fallbacks ---
-let supportsDisplayTransition;
-function canTransitionDisplay() {
-  if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
-  if (!window.CSS?.supports?.("transition-behavior", "allow-discrete") || !document.body) {
+// --- Contextual Desktop vs LAN Remote chrome ---
+function applyEnvironmentChrome() {
+  const qrBtn = $("openRemoteQrBtn");
+  const powerCard = $("powerCard");
+  if (isLanRemote) {
+    qrBtn.hidden = true;
+    powerCard.hidden = false;
+  } else {
+    qrBtn.hidden = false;
+    powerCard.hidden = true;
+  }
+}
+
+// --- Top-layer dialog helpers ---
+function canTransitionTopLayer() {
+  if (!window.CSS?.supports?.("overlay", "auto") || !window.CSS?.supports?.("transition-behavior", "allow-discrete")) {
     return false;
   }
-  const probe = document.createElement("div");
-  probe.style.cssText = "transition: display 1s allow-discrete !important; display: block;";
-  document.body.appendChild(probe);
-  getComputedStyle(probe).display;
-  probe.style.display = "none";
-  supportsDisplayTransition = getComputedStyle(probe).display === "block";
-  probe.remove();
-  return supportsDisplayTransition;
+  return true;
 }
 
-function supportsTopLayerExit() {
-  return Boolean(window.CSS?.supports?.("overlay", "auto") && canTransitionDisplay());
+function openDialog(dialog) {
+  if (!dialog.open) dialog.showModal();
 }
 
-async function closeTopLayer(dialog) {
+function closeDialog(dialog) {
   if (!dialog.open) return;
-  if (!supportsTopLayerExit()) {
-    dialog.setAttribute("data-closing", "");
-    const animations = dialog.getAnimations({ subtree: true });
-    if (animations.length > 0) {
-      await Promise.race([
-        Promise.allSettled(animations.map((a) => a.finished)),
-        new Promise((r) => setTimeout(r, 600)),
-      ]);
-    }
-    if (!dialog.hasAttribute("data-closing")) return;
-    dialog.removeAttribute("data-closing");
-  }
   dialog.close();
 }
 
-function setupDialogFallbacks() {
-  const dialog = $("confirmDialog");
-  if (!dialog) return;
+document.querySelectorAll("[data-close-dialog]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const dlg = $(btn.dataset.closeDialog);
+    if (dlg) closeDialog(dlg);
+  });
+});
 
-  if (!("closedBy" in HTMLDialogElement.prototype)) {
-    const outside = (e) => {
-      const r = dialog.getBoundingClientRect();
-      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-    };
-    let pressedOutside = false;
-    dialog.addEventListener("pointerdown", (e) => {
-      pressedOutside = outside(e);
-    });
-    dialog.addEventListener("pointerup", (e) => {
-      if (pressedOutside && outside(e)) closeTopLayer(dialog);
-    });
+document.querySelectorAll("dialog.modal-dialog").forEach((dlg) => {
+  dlg.addEventListener("click", (ev) => {
+    if (ev.target === dlg) closeDialog(dlg);
+  });
+});
+
+// --- Toast ---
+let toastTimer = null;
+function showToast(msg, kind = "info") {
+  const el = $("toast");
+  const msgEl = $("toastMsg");
+  msgEl.textContent = msg;
+  el.classList.remove("success", "error", "info");
+  if (kind) el.classList.add(kind);
+
+  clearTimeout(toastTimer);
+  try {
+    if (typeof el.showPopover === "function") {
+      if (el.matches(":popover-open")) el.hidePopover();
+      el.showPopover();
+    } else {
+      el.classList.add("show");
+    }
+  } catch {
+    el.classList.add("show");
   }
 
-  dialog.addEventListener("cancel", (e) => {
-    e.preventDefault();
-    closeTopLayer(dialog);
-  });
+  toastTimer = setTimeout(() => {
+    try {
+      if (typeof el.hidePopover === "function" && el.matches(":popover-open")) {
+        el.hidePopover();
+      }
+    } catch {
+      /* ignore */
+    }
+    el.classList.remove("show");
+  }, 2400);
 }
 
+// --- Confirmation modal ---
 function confirmAction({ title, desc, okText = "确认", danger = true }) {
-  const dialog = $("confirmDialog");
-  if (!dialog || typeof dialog.showModal !== "function") {
-    return Promise.resolve(window.confirm(desc));
-  }
+  const dlg = $("confirmDialog");
   $("confirmTitle").textContent = title;
   $("confirmDesc").textContent = desc;
   const okBtn = $("confirmOkBtn");
   okBtn.textContent = okText;
-  okBtn.className = danger ? "danger-btn" : "primary-soft-btn";
-  dialog.returnValue = "";
+  okBtn.classList.toggle("neutral", !danger);
 
   return new Promise((resolve) => {
     const onClose = () => {
-      dialog.removeEventListener("close", onClose);
-      const accepted = dialog.returnValue === "confirm";
-      dialog.returnValue = "";
-      resolve(accepted);
+      dlg.removeEventListener("close", onClose);
+      resolve(dlg.returnValue === "confirm");
     };
-    dialog.addEventListener("close", onClose);
-    dialog.showModal();
+    dlg.addEventListener("close", onClose);
+    dlg.returnValue = "cancel";
+    openDialog(dlg);
   });
 }
 
-// --- Toast Notification (Popover API with class fallback) ---
-const hasNativePopover = typeof HTMLElement.prototype.showPopover === "function";
-
-function showToast(msg, tone = "info") {
-  const el = $("toast");
-  const msgEl = $("toastMsg");
-  if (!el || !msgEl) return;
-
-  msgEl.textContent = msg;
-  el.classList.remove("success", "error", "info");
-  el.classList.add(tone);
-
-  if (hasNativePopover) {
-    try {
-      if (!el.matches(":popover-open")) el.showPopover();
-    } catch {
-      el.classList.add("show");
-    }
-  } else {
-    el.classList.add("show");
-  }
-
-  if (typeof document.ariaNotify === "function") {
-    document.ariaNotify(msg);
-  }
-
-  clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => {
-    if (hasNativePopover) {
-      try {
-        if (el.matches(":popover-open")) el.hidePopover();
-      } catch {
-        el.classList.remove("show");
-      }
-    }
-    el.classList.remove("show");
-  }, 2600);
-}
-
-// --- Clipboard with non-HTTPS fallback ---
-async function copyText(val, btnEl) {
-  if (!val || val === "--" || val.startsWith("未")) return;
-  let ok = false;
-  if (window.isSecureContext && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(val);
-      ok = true;
-    } catch {
-      ok = false;
-    }
-  }
-  if (!ok) {
+// --- Clipboard ---
+async function copyText(text, iconEl = null) {
+  if (!text || text === "--") return;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
     const ta = document.createElement("textarea");
-    ta.value = val;
-    ta.setAttribute("readonly", "");
-    ta.style.cssText = "position:fixed;left:-9999px;opacity:0;";
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
     document.body.appendChild(ta);
     ta.select();
-    try {
-      ok = document.execCommand("copy");
-    } catch {
-      ok = false;
-    }
+    document.execCommand("copy");
     ta.remove();
   }
-  if (!ok) {
-    showToast("复制失败，请手动长按复制", "error");
-    return;
+  showToast(`已复制：${text.length > 36 ? text.slice(0, 36) + "…" : text}`, "success");
+  if (iconEl) {
+    iconEl.innerHTML = ICON_CHECK;
+    setTimeout(() => (iconEl.innerHTML = ICON_COPY), 1400);
   }
-
-  if (btnEl) {
-    btnEl.classList.add("copied");
-    const ico = btnEl.querySelector(".copy-ico");
-    if (ico) ico.innerHTML = ICON_CHECK;
-    clearTimeout(btnEl._copyTimer);
-    btnEl._copyTimer = setTimeout(() => {
-      btnEl.classList.remove("copied");
-      if (ico) ico.innerHTML = ICON_COPY;
-    }, 1300);
-  }
-  showToast(`已复制：${val}`, "success");
 }
 
-function initCopyButtons() {
-  document.querySelectorAll(".kv-copy").forEach((btn) => {
-    const ico = btn.querySelector(".copy-ico");
-    if (ico) ico.innerHTML = ICON_COPY;
-    btn.addEventListener("click", () => {
-      const targetId = btn.dataset.copyTarget;
-      const val = targetId ? $(targetId)?.textContent?.trim() : "";
-      copyText(val, btn);
-    });
+// --- Sliding Gliders ---
+function updateGlider(container, activeBtn, gliderSelector, instant = false) {
+  if (!container || !activeBtn) return;
+  const glider = container.querySelector(gliderSelector);
+  if (!glider) return;
+  const cRect = container.getBoundingClientRect();
+  const bRect = activeBtn.getBoundingClientRect();
+  if (bRect.width === 0) return;
+  const left = bRect.left - cRect.left - parseFloat(getComputedStyle(container).paddingLeft || 0);
+  if (instant) {
+    const prev = glider.style.transition;
+    glider.style.transition = "none";
+    glider.style.width = `${bRect.width}px`;
+    glider.style.transform = `translateX(${left}px)`;
+    glider.offsetWidth; // flush layout
+    glider.style.transition = prev;
+  } else {
+    glider.style.width = `${bRect.width}px`;
+    glider.style.transform = `translateX(${left}px)`;
+  }
+}
+
+function syncAllGliders(instant = false) {
+  const navBar = document.querySelector("[data-tab-bar]");
+  const activeNav = navBar?.querySelector(".nav-btn.active");
+  updateGlider(navBar, activeNav, ".nav-glider", instant);
+
+  const filterBar = document.querySelector("[data-filter-bar]");
+  const activeFilter = filterBar?.querySelector(".filter-btn.active");
+  updateGlider(filterBar, activeFilter, ".filter-glider", instant);
+}
+
+// --- Tabs ---
+function switchTab(tab) {
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
   });
-
-  const macBtn = $("pcMacBtn");
-  if (macBtn) {
-    macBtn.addEventListener("click", () => {
-      const val = $("pcMacVal")?.textContent?.trim();
-      copyText(val, macBtn);
-    });
-  }
+  document.querySelectorAll(".panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `panel-${tab}`);
+  });
+  syncAllGliders();
+  if (tab === "settings") loadLogs();
 }
 
-// --- API Helper ---
+document.querySelectorAll(".nav-btn").forEach((btn) => {
+  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+});
+
+// --- Filter ---
+document.querySelectorAll(".filter-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    state.filter = btn.dataset.filter;
+    document.querySelectorAll(".filter-btn").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    syncAllGliders();
+    renderNodes(state.status);
+  });
+});
+
+// --- Helpers ---
+const REGION_CODE_MAP = {
+  "日本": "JP",
+  "香港": "HK",
+  "台湾": "TW",
+  "新加坡": "SG",
+  "韩国": "KR",
+  "美国": "US",
+  "英国": "UK",
+  "德国": "DE",
+  "法国": "FR",
+  "加拿大": "CA",
+  "澳洲": "AU",
+  "澳大利亚": "AU",
+  "其他": "GL",
+};
+
+function regionCode(region) {
+  if (!region) return "GL";
+  const trimmed = String(region).trim();
+  if (REGION_CODE_MAP[trimmed]) return REGION_CODE_MAP[trimmed];
+  if (/^[A-Z]{2,3}$/i.test(trimmed)) return trimmed.toUpperCase();
+  return trimmed.slice(0, 2).toUpperCase();
+}
+
+function splitSpeed(bps) {
+  if (!bps || bps <= 0) return { val: "0", unit: "B/s" };
+  if (bps < 1024) return { val: String(Math.round(bps)), unit: "B/s" };
+  if (bps < 1024 * 1024) return { val: (bps / 1024).toFixed(1), unit: "KB/s" };
+  return { val: (bps / (1024 * 1024)).toFixed(2), unit: "MB/s" };
+}
+
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function delayClass(ms) {
+  if (ms == null) return "";
+  if (ms < 0) return "bad";
+  if (ms < 80) return "good";
+  if (ms < 160) return "warn";
+  return "bad";
+}
+
+function signalBarsHtml(ms) {
+  const cls = delayClass(ms);
+  return `<span class="signal-bars ${cls}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>`;
+}
+
+// --- API ---
 async function api(path, opts = {}) {
   const res = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
     ...opts,
   });
   const data = await res.json().catch(() => ({}));
@@ -218,495 +261,345 @@ async function api(path, opts = {}) {
   return data;
 }
 
-function formatBps(bps) {
-  if (!bps || bps <= 0) return "0 B/s";
-  if (bps < 1024) return `${bps} B/s`;
-  if (bps < 1024 * 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
-  return `${(bps / 1024 / 1024).toFixed(2)} MB/s`;
-}
+// --- Renderers ---
+function renderStatus(st) {
+  if (!st) return;
+  state.status = st;
 
-// --- Sparkline Chart ---
-function buildLinePath(values, maxVal, w, h) {
-  const padY = 4;
-  const usableH = h - padY * 2;
-  const stepX = w / (values.length - 1);
-  return values
-    .map((v, i) => {
-      const x = (i * stepX).toFixed(1);
-      const y = (h - padY - (Math.min(v, maxVal) / maxVal) * usableH).toFixed(1);
-      return `${i === 0 ? "M" : "L"}${x},${y}`;
-    })
-    .join(" ");
-}
-
-function updateSparkline(downBps, upBps) {
-  state.downHistory.push(Math.max(0, downBps || 0));
-  if (state.downHistory.length > SPARK_POINTS) state.downHistory.shift();
-
-  state.upHistory.push(Math.max(0, upBps || 0));
-  if (state.upHistory.length > SPARK_POINTS) state.upHistory.shift();
-
-  const maxVal = Math.max(16 * 1024, ...state.downHistory, ...state.upHistory);
-  const w = 320;
-  const h = 44;
-
-  const downLine = buildLinePath(state.downHistory, maxVal, w, h);
-  const upLine = buildLinePath(state.upHistory, maxVal, w, h);
-
-  $("sparkDownLine")?.setAttribute("d", downLine);
-  $("sparkDownArea")?.setAttribute("d", `${downLine} L${w},${h} L0,${h} Z`);
-  $("sparkUpLine")?.setAttribute("d", upLine);
-}
-
-// --- Sliding Glider Sync ---
-function syncSegGlider(segEl) {
-  if (!segEl) return;
-  const active = segEl.querySelector(".seg-btn.active");
-  const glider = segEl.querySelector(".seg-glider");
-  if (!active || !glider || active.offsetWidth === 0) return;
-  glider.style.width = `${active.offsetWidth}px`;
-  glider.style.transform = `translateX(${active.offsetLeft}px)`;
-}
-
-function syncAllGliders() {
-  syncSegGlider($("nodeFilterSeg"));
-  syncSegGlider($("modeSeg"));
-}
-
-function switchTab(tabName) {
-  const tabs = Array.from(document.querySelectorAll(".tab"));
-  const nextBtn = tabs.find((b) => b.dataset.tab === tabName);
-  if (!nextBtn) return;
-
-  const nextIdx = Number(nextBtn.dataset.idx || 0);
-  const dirClass = nextIdx >= state.activeTabIdx ? "enter-right" : "enter-left";
-  state.activeTabIdx = nextIdx;
-
-  const tabsNav = document.querySelector(".tabs");
-  if (tabsNav) tabsNav.style.setProperty("--tab-index", String(nextIdx));
-
-  tabs.forEach((b) => {
-    const isSel = b === nextBtn;
-    b.classList.toggle("active", isSel);
-    b.setAttribute("aria-selected", isSel ? "true" : "false");
-  });
-
-  document.querySelectorAll(".panel").forEach((p) => {
-    p.classList.remove("active", "enter-right", "enter-left");
-  });
-
-  const targetPanel = $(`tab-${tabName}`);
-  if (targetPanel) {
-    targetPanel.classList.add("active", dirClass);
-  }
-
-  requestAnimationFrame(syncAllGliders);
-  if (tabName === "settings") loadLogs();
-}
-
-// --- Status & Node Rendering ---
-function renderStatus(s) {
-  state.status = s;
-  const running = !!s.running;
+  const isWin = st.net?.platform === "windows";
+  const running = Boolean(st.running);
 
   document.body.classList.toggle("is-boosting", running);
-  $("statusDot").classList.toggle("on", running);
-  $("statusSub").textContent = running ? "Switch 透明网关运行中" : "网关待机中";
 
-  $("boostLabel").textContent = running ? "停止加速" : "开启加速";
-  $("boostSubLabel").textContent = running ? "Switch 透明加速中" : "点击启动透明网关";
+  // Header status chip
+  $("statusSub").textContent = running ? "透明网关运行中" : "网关待机中";
 
-  $("currentNode").textContent = s.selected_tag || "未选择节点";
+  // Elevate button (Windows non-admin only)
+  $("elevateBtn").hidden = !(isWin && !st.net?.is_admin);
 
-  const down = s.traffic?.down_bps || 0;
-  const up = s.traffic?.up_bps || 0;
-  $("downSpeed").textContent = formatBps(down);
-  $("upSpeed").textContent = formatBps(up);
-  updateSparkline(running ? down : 0, running ? up : 0);
+  // Auto-start row (Windows only)
+  $("autoStartRow").style.display = isWin ? "flex" : "none";
+  $("autoStartToggle").checked = Boolean(st.auto_start);
 
-  const mode = s.mode || "console_only";
-  $("modeBadge").textContent = mode === "global_rule" ? "全局分流" : "仅 Switch";
-  document.querySelectorAll("#modeSeg .seg-btn").forEach((btn) => {
+  // Mode buttons (sync cabin + settings)
+  const mode = st.mode || "console_only";
+  document.querySelectorAll("[data-mode]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.mode === mode);
   });
-  syncSegGlider($("modeSeg"));
 
-  const net = s.net || {};
-  $("nsIP").textContent = net.suggested_ns_ip || "--";
-  $("nsMask").textContent = net.subnet_mask || "255.255.255.0";
-  $("nsGateway").textContent = net.pc_ip || "--";
-  $("nsDNS1").textContent = net.pc_ip || "--";
-
-  const macBtn = $("pcMacBtn");
-  if (net.mac) {
-    $("pcMac").textContent = `MAC ${net.mac}`;
-    $("pcMacVal").textContent = net.mac;
-    macBtn.classList.remove("hidden");
+  // Current selected node inside Obsidian Cabin
+  const nodes = Array.isArray(st.nodes) ? st.nodes : [];
+  const curNode = nodes.find((n) => n.tag === st.selected_tag) || null;
+  if (curNode) {
+    $("curRegionBadge").textContent = regionCode(curNode.region);
+    $("curNodeName").textContent = curNode.tag;
+    const parts = [curNode.type.toUpperCase()];
+    if (curNode.supports_udp) parts.push("UDP 联机");
+    if (Array.isArray(curNode.tags) && curNode.tags.length > 0) parts.push(curNode.tags[0]);
+    $("curNodeProto").textContent = parts.join(" · ");
   } else {
-    macBtn.classList.add("hidden");
+    $("curRegionBadge").textContent = "--";
+    $("curNodeName").textContent = "未选择节点";
+    $("curNodeProto").textContent = "请在右侧列表中选择游戏节点";
   }
 
-  const elevateBtn = $("elevateBtn");
-  if (net.platform === "windows" && !net.is_admin) {
-    elevateBtn.classList.remove("hidden");
+  // Primary ignition bar
+  const boostBtn = $("boostBtn");
+  boostBtn.setAttribute("aria-pressed", running ? "true" : "false");
+  if (running) {
+    $("boostTitle").textContent = "Switch 加速运行中";
+    $("boostSub").textContent = mode === "console_only" ? "已接管主机流量 · 电脑保持直连" : "全局规则分流运行中";
+    $("boostPill").textContent = "停止";
   } else {
-    elevateBtn.classList.add("hidden");
+    $("boostTitle").textContent = "开启 Switch 加速";
+    $("boostSub").textContent = mode === "console_only" ? "启动透明网关 · 默认仅加速主机" : "启动透明网关 · 全局规则分流";
+    $("boostPill").textContent = "启动";
   }
 
-  const remoteUrl = net.pc_ip ? `http://${net.pc_ip}:${s.http_port || 17890}` : "";
-  $("remoteUrl").textContent = remoteUrl || "未检测到局域网 IP";
-  if (remoteUrl && remoteUrl !== state.lastQRUrl && window.renderQRSvg) {
-    state.lastQRUrl = remoteUrl;
-    $("qrBox").innerHTML = window.renderQRSvg(remoteUrl, 92);
-  }
-
-  // NAT result
-  const nat = s.nat;
+  // NAT instrument deck
+  const natDeck = $("natDeck");
   const natBadge = $("natBadge");
-  natBadge.classList.remove("good", "warn", "bad");
-  if (nat && nat.nat_type) {
-    natBadge.textContent = nat.nat_type;
-    $("natRtt").textContent = nat.rtt_ms > 0 ? `${nat.rtt_ms} ms` : "--";
-    $("natDetail").textContent = nat.detail || "";
-    if (nat.nat_type === "NAT A" || nat.nat_type === "NAT B") natBadge.classList.add("good");
-    else if (nat.nat_type === "NAT D") natBadge.classList.add("warn");
-    else natBadge.classList.add("bad");
-  } else {
-    natBadge.textContent = "NAT 未测";
-    $("natRtt").textContent = "--";
-    $("natDetail").textContent = running
-      ? "可点击右侧「测 NAT」检测当前节点 UDP 联机等级"
-      : "启动后点击右侧「测 NAT」检测联机等级";
-  }
-
-  if (document.activeElement !== $("subUrlInput")) {
-    $("subUrlInput").value = s.sub_url || "";
-  }
-  $("subUpdated").textContent = s.last_updated ? `更新于 ${s.last_updated}` : "未更新";
-  $("autoStartToggle").checked = !!s.auto_start;
-
-  const isWin = net.platform === "windows";
-  $("autoStartRow").classList.toggle("hidden", !isWin);
-  $("powerCard").classList.toggle("hidden", !isWin);
-
-  const countBadge = $("nodeCountBadge");
-  const totalNodes = (s.nodes || []).length;
-  if (totalNodes > 0) {
-    countBadge.textContent = String(totalNodes);
-    countBadge.classList.remove("hidden");
-  } else {
-    countBadge.classList.add("hidden");
-  }
-
-  renderNodes();
-}
-
-function protoClass(type) {
-  const t = (type || "").toLowerCase();
-  if (t === "tuic") return "proto-tuic";
-  if (t === "hysteria2" || t === "hysteria") return "proto-hy2";
-  if (t === "vless") return "proto-vless";
-  return "";
-}
-
-function applyDelayState(rightEl, tag, selectedTag) {
-  const d = state.delays[tag];
-  const delayEl = rightEl.querySelector(".node-delay");
-  const barsEl = rightEl.querySelector(".sig-bars");
-
-  delayEl.className = "node-delay";
-  barsEl.className = "sig-bars";
-
-  if (d === undefined) {
-    if (tag === selectedTag) {
-      delayEl.classList.add("cur");
-      delayEl.textContent = "当前";
-      barsEl.classList.add("fast");
+  natDeck.classList.remove("nat-good", "nat-warn", "nat-bad");
+  if (st.nat && st.nat.nat_type) {
+    const nt = st.nat.nat_type;
+    $("natValue").textContent = nt;
+    $("natDetail").textContent = st.nat.detail || st.nat.label || "";
+    natBadge.hidden = false;
+    if (nt === "NAT A" || nt === "NAT B") {
+      natDeck.classList.add("nat-good");
+      natBadge.textContent = nt === "NAT A" ? "全锥形 · 极佳" : "P2P 畅通";
+    } else if (nt === "NAT C" || nt === "NAT D") {
+      natDeck.classList.add("nat-warn");
+      natBadge.textContent = "受限联机";
     } else {
-      delayEl.textContent = "未测";
+      natDeck.classList.add("nat-bad");
+      natBadge.textContent = "UDP 不可用";
     }
-  } else if (d < 0) {
-    delayEl.classList.add("fail");
-    barsEl.classList.add("fail");
-    delayEl.textContent = "超时";
   } else {
-    const tier = d < 100 ? "fast" : "mid";
-    delayEl.classList.add(tier);
-    barsEl.classList.add(tier);
-    delayEl.textContent = `${d} ms`;
+    $("natValue").textContent = "未检测";
+    $("natDetail").textContent = running ? "点击右侧「测 NAT」验证 P2P 联机等级" : "开启加速后点击右侧检测 UDP 穿透";
+    natBadge.hidden = true;
   }
+
+  // 3-Column Tabular Telemetry Strip
+  const curDelay = curNode ? state.delays[curNode.tag] : null;
+  const natRtt = st.nat?.rtt_ms;
+  if (curDelay != null && curDelay >= 0) {
+    $("metricLatency").textContent = String(curDelay);
+    $("metricLatencyUnit").textContent = "ms";
+  } else if (curDelay === -1) {
+    $("metricLatency").textContent = "超时";
+    $("metricLatencyUnit").textContent = "";
+  } else if (running && natRtt) {
+    $("metricLatency").textContent = String(natRtt);
+    $("metricLatencyUnit").textContent = "ms";
+  } else {
+    $("metricLatency").textContent = "--";
+    $("metricLatencyUnit").textContent = "ms";
+  }
+
+  const down = splitSpeed(st.traffic?.down_bps || 0);
+  $("metricDown").textContent = down.val;
+  $("metricDownUnit").textContent = down.unit;
+
+  const up = splitSpeed(st.traffic?.up_bps || 0);
+  $("metricUp").textContent = up.val;
+  $("metricUpUnit").textContent = up.unit;
+
+  // Gateway & Switch Manual Setup Modal fields
+  const pcIp = st.net?.pc_ip || "--";
+  const mask = st.net?.subnet_mask || "255.255.255.0";
+  const nsIp = st.net?.suggested_ns_ip || "--";
+  const mac = st.net?.mac || "--";
+  $("cabinGatewayIp").textContent = pcIp;
+  $("ipVal").textContent = nsIp;
+  $("maskVal").textContent = mask;
+  $("gwVal").textContent = pcIp;
+  $("dns1Val").textContent = pcIp;
+  $("dns2Val").textContent = "223.5.5.5";
+
+  // Remote QR modal
+  const lanUrl = pcIp !== "--" ? `http://${pcIp}:${st.http_port || 17890}` : `http://127.0.0.1:${st.http_port || 17890}`;
+  $("lanUrlText").textContent = lanUrl;
+  $("macText").textContent = mac;
+  if (lanUrl !== state.lastQRUrl && typeof window.renderQRSvg === "function") {
+    $("qrBox").innerHTML = window.renderQRSvg(lanUrl, 144);
+    state.lastQRUrl = lanUrl;
+  }
+
+  // Settings subscription input (only seed if unfocused and empty)
+  const subInput = $("subUrlInput");
+  if (document.activeElement !== subInput && !subInput.value && st.sub_url) {
+    subInput.value = st.sub_url;
+  }
+  $("subMeta").textContent = st.last_updated ? `更新于 ${st.last_updated}` : "尚未拉取";
+
+  // Render node workbench if key changed
+  renderNodes(st);
 }
 
-function renderNodes(forceAnimate = false) {
-  const s = state.status;
+function renderNodes(st) {
   const listEl = $("nodeList");
-  const summaryEl = $("nodeSummary");
-  const nodes = (s && s.nodes) || [];
-  const filtered = state.filter === "gaming" ? nodes.filter((n) => n.category === "gaming") : nodes;
+  const nodes = Array.isArray(st?.nodes) ? st.nodes : [];
+  const filtered = state.filter === "gaming" ? nodes.filter((n) => n.supports_udp || n.category === "gaming") : nodes;
 
-  if (!nodes.length) {
-    state.lastNodeKey = "";
-    summaryEl.textContent = "";
-    listEl.innerHTML = `<div class="empty">暂无节点，请先在「设置」中填入订阅链接并更新。</div>`;
-    return;
-  }
-  if (!filtered.length) {
-    state.lastNodeKey = "";
-    summaryEl.textContent = `共 ${nodes.length} 个节点 · 当前筛选 0 个`;
-    listEl.innerHTML = `<div class="empty">当前订阅未识别到独立 UDP 游戏节点，可切换到「全部节点」查看。</div>`;
+  $("nodeCountText").textContent =
+    state.filter === "gaming" ? `${filtered.length} 个游戏节点 · 共 ${nodes.length}` : `共 ${nodes.length} 个节点`;
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="empty-state">${
+      nodes.length === 0 ? "暂无节点，请先在「设置」中填入订阅链接并更新。" : "当前筛选下无匹配节点，试试切换到「全部节点」。"
+    }</div>`;
     return;
   }
 
-  summaryEl.textContent =
-    state.filter === "gaming"
-      ? `已筛选 ${filtered.length} 个支持 UDP 联机的游戏节点（总计 ${nodes.length}）`
-      : `显示全部 ${filtered.length} 个节点`;
-
-  const nodeKey = `${state.filter}::${filtered.map((n) => n.tag).join("\x00")}`;
-  if (!forceAnimate && nodeKey === state.lastNodeKey) {
-    // Patch existing DOM nodes in-place without destroying scroll/hover or re-triggering entrance animation
-    listEl.querySelectorAll(".node-item").forEach((item) => {
-      const tag = item.dataset.tag;
-      item.classList.toggle("selected", tag === s.selected_tag);
-      const right = item.querySelector(".node-right");
-      if (right) applyDelayState(right, tag, s.selected_tag);
-    });
-    return;
-  }
-
-  state.lastNodeKey = nodeKey;
-  const frag = document.createDocumentFragment();
-
-  filtered.forEach((n, idx) => {
-    const item = document.createElement("div");
-    item.className = "node-item stagger-in" + (n.tag === s.selected_tag ? " selected" : "");
-    item.dataset.tag = n.tag;
-    item.style.setProperty("--i", String(idx));
-    item.setAttribute("role", "button");
-    item.tabIndex = 0;
-    item.onclick = () => selectNode(n.tag);
-    item.onkeydown = (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        selectNode(n.tag);
-      }
-    };
-
-    const main = document.createElement("div");
-    main.className = "node-main";
-
-    const title = document.createElement("div");
-    title.className = "node-name";
-    title.textContent = n.tag;
-
-    const meta = document.createElement("div");
-    meta.className = "node-meta";
-
-    const protoTag = document.createElement("span");
-    const pCls = protoClass(n.type);
-    protoTag.className = "tag" + (pCls ? ` ${pCls}` : n.supports_udp ? " udp" : "");
-    protoTag.textContent = n.type.toUpperCase();
-    meta.appendChild(protoTag);
-
-    for (const t of n.tags || []) {
-      const sp = document.createElement("span");
-      sp.className = "tag" + (t === "移动优化" ? " cm" : "");
-      sp.textContent = t;
-      meta.appendChild(sp);
-    }
-
-    main.appendChild(title);
-    main.appendChild(meta);
-
-    const right = document.createElement("div");
-    right.className = "node-right";
-    right.innerHTML = `<span class="node-delay"></span><span class="sig-bars" aria-hidden="true"><i></i><i></i><i></i></span>`;
-    applyDelayState(right, n.tag, s.selected_tag);
-
-    item.appendChild(main);
-    item.appendChild(right);
-    frag.appendChild(item);
+  const key = JSON.stringify({
+    f: state.filter,
+    sel: st.selected_tag,
+    d: state.delays,
+    tags: filtered.map((n) => n.tag),
   });
+  if (key === state.lastNodeKey) return;
+  state.lastNodeKey = key;
 
-  listEl.innerHTML = "";
-  listEl.appendChild(frag);
+  listEl.innerHTML = filtered
+    .map((n) => {
+      const selected = n.tag === st.selected_tag;
+      const delay = state.delays[n.tag];
+      const delayText = delay == null ? "--" : delay < 0 ? "超时" : `${delay} ms`;
+      const dCls = delayClass(delay);
+      const metaParts = [n.type.toUpperCase()];
+      if (Array.isArray(n.tags) && n.tags.length) metaParts.push(...n.tags.slice(0, 2));
+      return `
+        <button type="button" class="node-row ${selected ? "selected" : ""}" role="option" aria-selected="${selected}" data-tag="${escapeHtml(n.tag)}">
+          <div class="node-row-left">
+            <span class="region-badge">${escapeHtml(regionCode(n.region))}</span>
+            <div class="node-row-text">
+              <div class="node-row-title">${escapeHtml(n.tag)}</div>
+              <div class="node-row-meta">${escapeHtml(metaParts.join(" · "))}</div>
+            </div>
+          </div>
+          <div class="node-row-right">
+            <span class="latency-pill ${dCls}">${delayText}</span>
+            ${signalBarsHtml(delay)}
+            ${selected ? `<span class="node-check" aria-hidden="true">${ICON_CHECK}</span>` : ""}
+          </div>
+        </button>`;
+    })
+    .join("");
+
+  listEl.querySelectorAll(".node-row").forEach((row) => {
+    row.addEventListener("click", async () => {
+      const tag = row.dataset.tag;
+      try {
+        const next = await api("/api/node/select", {
+          method: "POST",
+          body: JSON.stringify({ tag }),
+        });
+        state.lastNodeKey = "";
+        renderStatus(next);
+        showToast(`已切换节点：${tag}`, "success");
+      } catch (e) {
+        showToast(e.message, "error");
+      }
+    });
+  });
 }
 
-// --- Actions ---
 async function refreshStatus() {
   try {
-    const s = await api("/api/status");
-    renderStatus(s);
+    const st = await api("/api/status");
+    renderStatus(st);
   } catch {
-    // ignore transient poll errors
-  }
-}
-
-async function selectNode(tag) {
-  try {
-    const res = await api("/api/node/select", {
-      method: "POST",
-      body: JSON.stringify({ tag }),
-    });
-    showToast(`已切换至 ${tag}`, "success");
-    renderStatus(res);
-  } catch (e) {
-    showToast(e.message, "error");
-  }
-}
-
-async function testAllNodes() {
-  if (!state.status?.running) {
-    showToast("请先开启 Switch 加速后再批量测速", "info");
-    return;
-  }
-  const nodes = (state.status?.nodes || []).filter((n) =>
-    state.filter === "gaming" ? n.category === "gaming" : true
-  );
-  if (!nodes.length) return;
-
-  const btn = $("testAllBtn");
-  const labelSpan = btn.querySelector("span");
-  btn.disabled = true;
-  if (labelSpan) labelSpan.textContent = "测速中...";
-
-  try {
-    const concurrency = 4;
-    let idx = 0;
-    async function worker() {
-      while (idx < nodes.length) {
-        const cur = nodes[idx++];
-        try {
-          const r = await api(`/api/node/test-delay?tag=${encodeURIComponent(cur.tag)}`);
-          state.delays[cur.tag] = r.delay_ms > 0 ? r.delay_ms : -1;
-        } catch {
-          state.delays[cur.tag] = -1;
-        }
-        renderNodes();
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(concurrency, nodes.length) }, worker));
-    showToast("节点批量测速完成", "success");
-  } finally {
-    btn.disabled = false;
-    if (labelSpan) labelSpan.textContent = "批量测速";
+    /* ignore transient polling failures */
   }
 }
 
 async function loadLogs() {
   try {
-    const res = await api("/api/logs");
+    const data = await api("/api/logs");
+    const lines = Array.isArray(data.logs) ? data.logs : [];
     const box = $("logBox");
-    box.textContent = (res.logs || []).join("\n") || "暂无日志";
+    box.textContent = lines.length ? lines.join("\n") : "暂无日志";
     box.scrollTop = box.scrollHeight;
   } catch (e) {
     showToast(e.message, "error");
   }
 }
 
-// --- Event Bindings ---
-document.querySelectorAll(".tab").forEach((btn) => {
-  btn.onclick = () => switchTab(btn.dataset.tab);
-});
+// --- Event Wiring ---
+$("openSwitchGuideBtn").onclick = () => openDialog($("switchGuideDialog"));
+$("cabinGuideLink").onclick = () => openDialog($("switchGuideDialog"));
+$("openRemoteQrBtn").onclick = () => openDialog($("remoteQrDialog"));
 
-$("currentNodeBtn").onclick = () => switchTab("nodes");
-
-document.querySelectorAll("#nodeFilterSeg .seg-btn").forEach((btn) => {
-  btn.onclick = () => {
-    document.querySelectorAll("#nodeFilterSeg .seg-btn").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    syncSegGlider($("nodeFilterSeg"));
-    state.filter = btn.dataset.filter;
-    renderNodes(true);
-  };
-});
-
-document.querySelectorAll("#modeSeg .seg-btn").forEach((btn) => {
-  btn.onclick = async () => {
-    const mode = btn.dataset.mode;
-    if (!mode || mode === state.status?.mode) return;
-    document.querySelectorAll("#modeSeg .seg-btn").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    syncSegGlider($("modeSeg"));
-    try {
-      const s = await api("/api/settings", {
-        method: "POST",
-        body: JSON.stringify({ mode }),
-      });
-      renderStatus(s);
-      showToast("分流模式已更新（若正在加速可重启生效）", "success");
-    } catch (e) {
-      showToast(e.message, "error");
-    }
-  };
-});
-
-const guideDisclosure = $("guideDisclosure");
-const guideTrigger = guideDisclosure?.querySelector(".disclosure-trigger");
-if (guideTrigger) {
-  guideTrigger.onclick = () => {
-    const open = guideDisclosure.classList.toggle("is-open");
-    guideTrigger.setAttribute("aria-expanded", open ? "true" : "false");
-  };
-}
+$("lanUrlIco").innerHTML = ICON_COPY;
+$("macIco").innerHTML = ICON_COPY;
+$("lanUrlBtn").onclick = () => copyText($("lanUrlText").textContent, $("lanUrlIco"));
+$("macCopyBtn").onclick = () => copyText($("macText").textContent, $("macIco"));
 
 $("boostBtn").onclick = async () => {
   const btn = $("boostBtn");
   btn.disabled = true;
-  btn.classList.add("is-loading");
   try {
-    const path = state.status?.running ? "/api/boost/stop" : "/api/boost/start";
-    const s = await api(path, { method: "POST" });
-    renderStatus(s);
-    showToast(s.running ? "Switch 加速已开启" : "已停止加速", "success");
+    const running = Boolean(state.status?.running);
+    const next = await api(running ? "/api/boost/stop" : "/api/boost/start", { method: "POST" });
+    renderStatus(next);
+    showToast(running ? "已停止 Switch 加速" : "Switch 透明网关已开启", "success");
   } catch (e) {
     showToast(e.message, "error");
   } finally {
     btn.disabled = false;
-    btn.classList.remove("is-loading");
   }
 };
 
 $("testNatBtn").onclick = async () => {
-  if (!state.status?.running) {
-    showToast("请先开启加速后再测 NAT 类型", "info");
-    return;
-  }
   const btn = $("testNatBtn");
-  const labelSpan = btn.querySelector("span");
   btn.disabled = true;
-  if (labelSpan) labelSpan.textContent = "检测中...";
+  const label = btn.querySelector("span");
+  const prev = label.textContent;
+  label.textContent = "检测中…";
   try {
-    const res = await api("/api/node/test-nat", { method: "POST" });
-    renderStatus(res);
-    showToast(`检测完成：${res.nat?.nat_type || "未知"}`, "success");
+    const next = await api("/api/node/test-nat", { method: "POST" });
+    renderStatus(next);
+    showToast(`NAT 检测完成：${next.nat?.nat_type || "未知"}`, "success");
   } catch (e) {
     showToast(e.message, "error");
   } finally {
+    label.textContent = prev;
     btn.disabled = false;
-    if (labelSpan) labelSpan.textContent = "测 NAT";
   }
 };
 
-$("testAllBtn").onclick = testAllNodes;
+$("testAllBtn").onclick = async () => {
+  const nodes = Array.isArray(state.status?.nodes) ? state.status.nodes : [];
+  const targets = state.filter === "gaming" ? nodes.filter((n) => n.supports_udp || n.category === "gaming") : nodes;
+  if (!targets.length) {
+    showToast("暂无可测速节点", "info");
+    return;
+  }
+  if (!state.status?.running) {
+    showToast("请先开启加速后再批量测速", "info");
+    return;
+  }
+
+  const btn = $("testAllBtn");
+  const label = btn.querySelector("span");
+  btn.disabled = true;
+  label.textContent = "测速中…";
+
+  await Promise.all(
+    targets.map(async (n) => {
+      try {
+        const res = await api(`/api/node/test-delay?tag=${encodeURIComponent(n.tag)}`);
+        state.delays[n.tag] = res.delay_ms;
+      } catch {
+        state.delays[n.tag] = -1;
+      }
+      state.lastNodeKey = "";
+      renderNodes(state.status);
+    })
+  );
+
+  renderStatus(state.status);
+  label.textContent = "批量测速";
+  btn.disabled = false;
+  showToast(`已完成 ${targets.length} 个节点测速`, "success");
+};
+
+document.querySelectorAll("[data-mode]").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const mode = btn.dataset.mode;
+    try {
+      const next = await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ mode }),
+      });
+      renderStatus(next);
+      showToast(mode === "console_only" ? "已切换为「仅 Switch」分流" : "已切换为「全局规则」分流", "success");
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  });
+});
 
 $("saveSubBtn").onclick = async () => {
-  const sub_url = $("subUrlInput").value.trim();
-  if (!sub_url) {
-    showToast("请先输入订阅链接", "info");
+  const url = $("subUrlInput").value.trim();
+  if (!url) {
+    showToast("请先填写订阅链接", "error");
     return;
   }
   const btn = $("saveSubBtn");
   btn.disabled = true;
-  btn.textContent = "更新中...";
+  btn.textContent = "正在更新订阅…";
   try {
-    const res = await api("/api/sub/update", {
+    const next = await api("/api/sub/update", {
       method: "POST",
-      body: JSON.stringify({ sub_url }),
+      body: JSON.stringify({ sub_url: url }),
     });
+    state.delays = {};
     state.lastNodeKey = "";
-    renderStatus(res);
-    showToast(`订阅更新成功，共 ${res.nodes?.length || 0} 个节点`, "success");
+    renderStatus(next);
+    showToast(`订阅已更新，共解析 ${next.nodes?.length || 0} 个节点`, "success");
   } catch (e) {
     showToast(e.message, "error");
   } finally {
@@ -715,17 +608,17 @@ $("saveSubBtn").onclick = async () => {
   }
 };
 
-$("autoStartToggle").onchange = async () => {
-  const enabled = $("autoStartToggle").checked;
+$("autoStartToggle").onchange = async (ev) => {
+  const enabled = ev.target.checked;
   try {
-    const s = await api("/api/autostart", {
+    const next = await api("/api/autostart", {
       method: "POST",
       body: JSON.stringify({ enabled }),
     });
-    renderStatus(s);
+    renderStatus(next);
     showToast(enabled ? "已开启开机静默自启" : "已关闭开机自启", "success");
   } catch (e) {
-    $("autoStartToggle").checked = !enabled;
+    ev.target.checked = !enabled;
     showToast(e.message, "error");
   }
 };
@@ -742,7 +635,7 @@ $("elevateBtn").onclick = async () => {
 $("sleepBtn").onclick = async () => {
   const ok = await confirmAction({
     title: "确认让台式机立即休眠？",
-    desc: "台式机将立刻进入睡眠状态并断开当前远程连接；之后可通过手机端 WOL 一键唤醒。",
+    desc: "台式机将立刻进入睡眠状态并断开远程连接；之后可通过手机端 WOL 一键唤醒。",
     okText: "立即休眠",
     danger: false,
   });
@@ -765,7 +658,7 @@ $("shutdownBtn").onclick = async () => {
   if (!ok) return;
   try {
     await api("/api/power", { method: "POST", body: JSON.stringify({ action: "shutdown" }) });
-    showToast("已设置 60 秒后关机（可点击取消关机撤回）", "info");
+    showToast("已设置 60 秒后关机", "info");
   } catch (e) {
     showToast(e.message, "error");
   }
@@ -783,9 +676,14 @@ $("cancelShutdownBtn").onclick = async () => {
 $("copyLogsBtn").onclick = () => copyText($("logBox").textContent);
 $("refreshLogsBtn").onclick = loadLogs;
 
-window.addEventListener("resize", syncAllGliders);
+window.addEventListener("resize", () => syncAllGliders(true));
+if (typeof ResizeObserver === "function") {
+  const ro = new ResizeObserver(() => syncAllGliders(true));
+  document.querySelectorAll("[data-tab-bar], [data-filter-bar]").forEach((el) => ro.observe(el));
+}
 
-setupDialogFallbacks();
-initCopyButtons();
+applyEnvironmentChrome();
+syncAllGliders(true);
+requestAnimationFrame(() => syncAllGliders(true));
 refreshStatus();
 setInterval(refreshStatus, 2000);

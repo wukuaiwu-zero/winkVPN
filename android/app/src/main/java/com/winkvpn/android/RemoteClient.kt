@@ -1,0 +1,176 @@
+package com.winkvpn.android
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+data class RemoteNode(
+    val tag: String,
+    val type: String,
+    val supportsUdp: Boolean,
+    val category: String,
+    val region: String,
+    val tags: List<String>
+)
+
+data class RemoteNAT(
+    val natType: String,
+    val label: String,
+    val supportsUdp: Boolean,
+    val rttMs: Long,
+    val detail: String
+)
+
+data class RemoteStatus(
+    val running: Boolean,
+    val selectedTag: String,
+    val mode: String,
+    val nodes: List<RemoteNode>,
+    val upBps: Long,
+    val downBps: Long,
+    val pcIp: String,
+    val suggestedNsIp: String,
+    val nat: RemoteNAT?
+)
+
+object RemoteClient {
+
+    fun fetchStatus(host: String, port: Int): RemoteStatus {
+        val root = requestJson(host, port, "GET", "/api/status", null, readTimeout = 4000)
+        return parseStatus(root)
+    }
+
+    fun startBoost(host: String, port: Int): RemoteStatus {
+        val root = requestJson(host, port, "POST", "/api/boost/start", JSONObject(), readTimeout = 12000)
+        return parseStatus(root)
+    }
+
+    fun stopBoost(host: String, port: Int): RemoteStatus {
+        val root = requestJson(host, port, "POST", "/api/boost/stop", JSONObject(), readTimeout = 8000)
+        return parseStatus(root)
+    }
+
+    fun selectNode(host: String, port: Int, tag: String): RemoteStatus {
+        val body = JSONObject().put("tag", tag)
+        val root = requestJson(host, port, "POST", "/api/node/select", body, readTimeout = 8000)
+        return parseStatus(root)
+    }
+
+    fun testDelay(host: String, port: Int, tag: String): Int {
+        val encoded = URLEncoder.encode(tag, "UTF-8")
+        val root = requestJson(host, port, "GET", "/api/node/test-delay?tag=$encoded", null, readTimeout = 9000)
+        return root.optInt("delay_ms", -1)
+    }
+
+    fun testNat(host: String, port: Int): RemoteStatus {
+        val root = requestJson(host, port, "POST", "/api/node/test-nat", JSONObject(), readTimeout = 12000)
+        return parseStatus(root)
+    }
+
+    fun setMode(host: String, port: Int, mode: String): RemoteStatus {
+        val body = JSONObject().put("mode", mode)
+        val root = requestJson(host, port, "POST", "/api/settings", body, readTimeout = 6000)
+        return parseStatus(root)
+    }
+
+    fun sendPower(host: String, port: Int, action: String) {
+        val body = JSONObject().put("action", action)
+        requestJson(host, port, "POST", "/api/power", body, readTimeout = 6000)
+    }
+
+    private fun requestJson(
+        host: String,
+        port: Int,
+        method: String,
+        path: String,
+        body: JSONObject?,
+        readTimeout: Int
+    ): JSONObject {
+        val url = URL("http://${host.trim()}:$port$path")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 2500
+            this.readTimeout = readTimeout
+            setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+        }
+        try {
+            if (body != null) {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(body.toString())
+                    writer.flush()
+                }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val obj = runCatching { JSONObject(text) }.getOrNull()
+            if (code !in 200..299) {
+                val errMsg = obj?.optString("error").orEmpty().ifBlank { "请求失败 (HTTP $code)" }
+                throw IllegalStateException(errMsg)
+            }
+            return obj ?: JSONObject()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun parseStatus(root: JSONObject): RemoteStatus {
+        val nodesArr = root.optJSONArray("nodes") ?: JSONArray()
+        val nodes = mutableListOf<RemoteNode>()
+        for (i in 0 until nodesArr.length()) {
+            val n = nodesArr.optJSONObject(i) ?: continue
+            val tagsArr = n.optJSONArray("tags")
+            val tags = mutableListOf<String>()
+            if (tagsArr != null) {
+                for (j in 0 until tagsArr.length()) {
+                    val t = tagsArr.optString(j)
+                    if (t.isNotBlank()) tags.add(t)
+                }
+            }
+            nodes.add(
+                RemoteNode(
+                    tag = n.optString("tag"),
+                    type = n.optString("type"),
+                    supportsUdp = n.optBoolean("supports_udp", false),
+                    category = n.optString("category"),
+                    region = n.optString("region"),
+                    tags = tags
+                )
+            )
+        }
+
+        val trafficObj = root.optJSONObject("traffic")
+        val netObj = root.optJSONObject("net")
+        val natObj = root.optJSONObject("nat")
+        val nat = if (natObj != null && natObj.optString("nat_type").isNotBlank()) {
+            RemoteNAT(
+                natType = natObj.optString("nat_type"),
+                label = natObj.optString("label"),
+                supportsUdp = natObj.optBoolean("supports_udp", false),
+                rttMs = natObj.optLong("rtt_ms", 0L),
+                detail = natObj.optString("detail")
+            )
+        } else {
+            null
+        }
+
+        return RemoteStatus(
+            running = root.optBoolean("running", false),
+            selectedTag = root.optString("selected_tag"),
+            mode = root.optString("mode", "console_only"),
+            nodes = nodes,
+            upBps = trafficObj?.optLong("up_bps", 0L) ?: 0L,
+            downBps = trafficObj?.optLong("down_bps", 0L) ?: 0L,
+            pcIp = netObj?.optString("pc_ip").orEmpty(),
+            suggestedNsIp = netObj?.optString("suggested_ns_ip").orEmpty(),
+            nat = nat
+        )
+    }
+}
