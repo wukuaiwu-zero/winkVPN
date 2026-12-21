@@ -231,11 +231,11 @@ internal class RemoteTabViews {
             gravity = Gravity.CENTER_VERTICAL
         }
         natTopLine.addView(TextView(ctx).apply {
-            text = "NAT 估计"
+            text = "链路探测"
             textSize = 10.5f
             setTextColor(Color.parseColor(P.CABIN_MUTED))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        remoteNatBtn = ctx.makePillBtn("测 NAT", P.CABIN_CHIP_BG, P.CABIN_TEXT, cb.onTestNat)
+        remoteNatBtn = ctx.makePillBtn("测 UDP", P.CABIN_CHIP_BG, P.CABIN_TEXT, cb.onTestNat)
         natTopLine.addView(remoteNatBtn)
         natWell.addView(natTopLine)
 
@@ -250,7 +250,7 @@ internal class RemoteTabViews {
             text = "开启加速后可检测"
             textSize = 10.5f
             setTextColor(Color.parseColor(P.CABIN_MUTED))
-            maxLines = 1
+            maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
         }
         natWell.addView(remoteNatVal)
@@ -263,7 +263,7 @@ internal class RemoteTabViews {
             setPadding(ctx.dp(10), ctx.dp(7), ctx.dp(10), ctx.dp(7))
         }
         latWell.addView(TextView(ctx).apply {
-            text = "延迟"
+            text = "探测延迟"
             textSize = 10f
             setTextColor(Color.parseColor(P.CABIN_MUTED))
         })
@@ -281,7 +281,7 @@ internal class RemoteTabViews {
             setPadding(ctx.dp(10), ctx.dp(7), ctx.dp(10), ctx.dp(7))
         }
         downWell.addView(TextView(ctx).apply {
-            text = "下载"
+            text = "下载速率"
             textSize = 10f
             setTextColor(Color.parseColor(P.CABIN_MUTED))
         })
@@ -327,7 +327,7 @@ internal class RemoteTabViews {
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         remoteFilterUdpBtn = ctx.makePillBtn("UDP", P.CYAN_SOFT, P.CYAN_INK, cb.onFilterUdp)
         remoteFilterAllBtn = ctx.makePillBtn("全部", P.WELL, P.TEXT_SEC, cb.onFilterAll)
-        remoteTestSpeedBtn = ctx.makePillBtn("测速", P.WELL, P.TEXT, cb.onTestSpeed)
+        remoteTestSpeedBtn = ctx.makePillBtn("测 HTTP", P.WELL, P.TEXT, cb.onTestSpeed)
         nlHead.addView(remoteFilterUdpBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = ctx.dp(5) })
         nlHead.addView(remoteFilterAllBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = ctx.dp(6) })
         nlHead.addView(remoteTestSpeedBtn)

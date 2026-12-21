@@ -105,7 +105,6 @@ header {
 }
 .bar,
 h1,
-nav,
 footer,
 .tools,
 #host {
@@ -144,25 +143,16 @@ footer button {
 #host.online::before {
   background: var(--ok);
 }
-nav {
-  gap: 22px;
-  margin: 14px 0;
-}
-nav button {
-  color: var(--dim);
-  font-size: 15px;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  padding: 0 2px;
-  min-height: 44px;
-}
-nav [aria-pressed='true'] {
-  border-color: currentColor;
+.version {
+  color: var(--accent);
   font-weight: 700;
+  font-size: 11px;
+  background: var(--tint);
+  border-radius: 6px;
+  padding: 2px 7px;
 }
-nav .diagnose {
-  margin-left: auto;
-  font-size: 13px;
+main.wrap {
+  padding-top: clamp(12px, 2.4vh, 24px);
 }
 footer {
   justify-content: space-between;

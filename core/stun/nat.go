@@ -24,6 +24,23 @@ var DefaultSTUNServers = []string{
 	"stun.nextcloud.com:443",
 }
 
+// QuickRTT sends one binding request through a local SOCKS relay. It makes no NAT prediction.
+func QuickRTT(ctx context.Context, socksAddr, server string) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	assoc, err := openSOCKS5UDP(ctx, socksAddr)
+	if err != nil {
+		return 0, err
+	}
+	defer assoc.Close()
+	_, _, elapsed, err := assoc.stunBind(ctx, server, false)
+	if err != nil {
+		return 0, err
+	}
+	return max(1, elapsed.Milliseconds()), nil
+}
+
 // TestViaSOCKS5 runs a STUN NAT classification test through a local SOCKS5 proxy
 // (typically sing-box's mixed-in on 127.0.0.1:17891).
 func TestViaSOCKS5(ctx context.Context, socksAddr string, servers []string) NATResult {

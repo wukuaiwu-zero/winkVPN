@@ -49,6 +49,7 @@ type Runner struct {
 	cancelWatch  context.CancelFunc
 	traffic      TrafficStats
 	console      *ConsoleStats
+	lastConsole  *ConsoleStats
 	logs         []string
 	httpClient   *http.Client
 }
@@ -67,6 +68,7 @@ func (r *Runner) Start(cfgJSON []byte, clashAPIPort int) error {
 	return r.StartGateway(cfgJSON, clashAPIPort, "")
 }
 
+// StartGateway also tracks proxied connections for the supplied console IP.
 func (r *Runner) StartGateway(cfgJSON []byte, clashAPIPort int, ip string) error {
 	r.mu.Lock()
 	if r.running {
@@ -132,6 +134,7 @@ func (r *Runner) StartGateway(cfgJSON []byte, clashAPIPort int, ip string) error
 	r.cancelWatch = cancelWatch
 	r.traffic = TrafficStats{}
 	r.console = nil
+	r.lastConsole = nil
 	r.appendLogLocked(fmt.Sprintf("[WinkVPN] sing-box 已启动 (PID=%d)", cmd.Process.Pid))
 	r.mu.Unlock()
 
@@ -288,6 +291,14 @@ func (r *Runner) LastErrorLine() string {
 
 // SwitchNode switches the active proxy node via Clash API without restarting TUN.
 func (r *Runner) SwitchNode(ctx context.Context, tag string) error {
+	return r.SwitchSelector(ctx, "proxy", tag)
+}
+
+// SwitchSelector changes the main or download path for new connections.
+func (r *Runner) SwitchSelector(ctx context.Context, selector, tag string) error {
+	if selector != "proxy" && selector != "download_proxy" {
+		return fmt.Errorf("未知线路组")
+	}
 	r.mu.Lock()
 	running := r.running
 	port := r.clashAPIPort
@@ -297,7 +308,7 @@ func (r *Runner) SwitchNode(ctx context.Context, tag string) error {
 	}
 
 	payload, _ := json.Marshal(map[string]string{"name": tag})
-	endpoint := fmt.Sprintf("http://127.0.0.1:%d/proxies/proxy", port)
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/proxies/%s", port, selector)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -312,7 +323,7 @@ func (r *Runner) SwitchNode(ctx context.Context, tag string) error {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("切换节点失败 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
-	r.appendLog(fmt.Sprintf("[WinkVPN] 已切换节点: %s", tag))
+	r.appendLog(fmt.Sprintf("[WinkVPN] %s 已切换节点: %s", selector, tag))
 	return nil
 }
 
@@ -456,3 +467,6 @@ func (r *Runner) appendLogLocked(line string) {
 	}
 	r.logs = append(r.logs, line)
 }
+
+// CorePath returns the immutable executable path for local firewall checks.
+func (r *Runner) CorePath() string { return r.singBoxPath }

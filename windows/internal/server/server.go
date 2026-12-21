@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"net"
 	"runtime"
 	"strings"
 	"sync"
@@ -19,7 +21,17 @@ import (
 
 // Controller coordinates storage, sing-box runner, and Windows gateway manager.
 type Controller struct {
+	recovery    string
 	ops         sync.Mutex
+	probeMu     sync.Mutex
+	lines       map[string]storage.Line
+	monitor     gateway.ConflictMonitor
+	health      *runner.Monitor
+	failNote    string
+	failWaiting bool
+	locked      bool
+	cooldown    time.Time
+	candidates  []backup
 	closing     bool
 	autoMu      sync.Mutex
 	autoChecked time.Time
@@ -39,6 +51,19 @@ type Controller struct {
 
 // StatusResponse is returned by /api/status and state-mutating endpoints.
 type StatusResponse struct {
+	Recovery      string            `json:"recovery_note,omitempty"`
+	Sessions      []storage.Session `json:"sessions,omitempty"`
+	Health        *runner.Health    `json:"health,omitempty"`
+	FailNote      string            `json:"failover_note,omitempty"`
+	Locked        bool              `json:"line_locked,omitempty"`
+	DownloadTag   string            `json:"download_tag,omitempty"`
+	SplitDownload bool              `json:"split_download,omitempty"`
+	ScenePreset   string            `json:"scene_preset,omitempty"`
+	Game          string            `json:"game,omitempty"`
+	AutoFailover  bool              `json:"auto_failover,omitempty"`
+	Favorites     []string          `json:"favorites,omitempty"`
+
+	Conflicts       []gateway.Conflict   `json:"conflicts,omitempty"`
 	Running         bool                 `json:"running"`
 	StartedAt       int64                `json:"started_at,omitempty"`
 	HasSubscription bool                 `json:"has_subscription"`
@@ -59,15 +84,23 @@ type StatusResponse struct {
 	DNSNote         string               `json:"dns_note,omitempty"`
 	SwitchDNS       string               `json:"switch_dns"`
 	CoreFailed      bool                 `json:"core_failed,omitempty"`
+	Link            gateway.LinkStatus   `json:"link"`
 }
 
+// NewController initializes recovery after the app has reserved its listener.
 func NewController(store *storage.Store, run *runner.Runner, gw *gateway.Manager, onState func(bool, string), onExit func()) *Controller {
+	note := gw.Recover(store.DataDir(), run.CorePath())
+	if note != "" {
+		run.AppendLog("[WinkVPN] " + note)
+		log.Print(note)
+	}
 	return &Controller{
-		store:   store,
-		runner:  run,
-		gateway: gw,
-		onState: onState,
-		onExit:  onExit,
+		recovery: note,
+		store:    store,
+		runner:   run,
+		gateway:  gw,
+		onState:  onState,
+		onExit:   onExit,
 	}
 }
 
@@ -82,22 +115,32 @@ func (c *Controller) autoStart() bool {
 	return c.autoEnabled
 }
 
+// Status returns sanitized node metadata and a read-only session snapshot.
 func (c *Controller) Status() StatusResponse {
 	st := c.store.Get()
-	netInfo, _ := c.gateway.InspectLAN()
-	if st.CustomSwitchIP != "" {
-		netInfo.SuggestedNSIP = st.CustomSwitchIP
-	}
 	for i, n := range st.Nodes {
 		st.Nodes[i] = sub.Node{Tag: n.Tag, Type: n.Type, Region: n.Region, Category: n.Category, Tags: n.Tags, SupportsUDP: n.SupportsUDP}
 	}
 
 	running := c.runner.IsRunning()
+	stats := c.runner.Console()
 
 	c.mu.Lock()
 	var natCopy *stun.NATResult
-	if running && c.activeLAN != nil {
-		netInfo = *c.activeLAN
+	active := c.activeLAN
+	var health *runner.Health
+	var note string
+	var locked bool
+	if running && c.health != nil {
+		health = c.health.Snapshot()
+		note = c.failNote
+		locked = c.locked || gameLock(st) || udpProtected(stats)
+		if health.Tag != st.SelectedTag {
+			health = nil
+		}
+		if health != nil && health.Bad == 0 && c.failWaiting {
+			note = ""
+		}
 	}
 	if running && c.lastNAT != nil {
 		cp := *c.lastNAT
@@ -111,10 +154,41 @@ func (c *Controller) Status() StatusResponse {
 	}
 	c.mu.Unlock()
 
+	var netInfo gateway.NetInfo
+	if running && active != nil {
+		netInfo = *active
+	} else {
+		netInfo, _ = c.gateway.InspectLAN()
+		if st.CustomSwitchIP != "" {
+			netInfo.SuggestedNSIP = st.CustomSwitchIP
+		}
+	}
+	link := gateway.InspectLink(netInfo, running && st.Mode != config.ModeDownload)
+	issues := c.monitor.Check(netInfo, link, running, st.Mode == config.ModeDownload, false)
+	if dnsPortBusy {
+		issues = append(issues, gateway.Conflict{Code: "dns", Level: "warn", Reason: "DNS 使用备用路径", Advice: dnsNote})
+	}
+	switchDNS := config.SwitchFallbackDNS
+	if st.Mode == config.ModeDownload {
+		switchDNS = ""
+	}
 	return StatusResponse{
+		Recovery: c.recovery,
+		Sessions: st.Sessions,
 		// Use the same TUN-intercepted destination before and after startup.
 		// Existing clients can still use the LAN listener when it is available.
-		SwitchDNS:       config.SwitchFallbackDNS,
+		DownloadTag:     st.DownloadTag,
+		SplitDownload:   st.SplitDownload,
+		ScenePreset:     st.ScenePreset,
+		Game:            st.Game,
+		AutoFailover:    st.AutoFailover,
+		Favorites:       st.Favorites,
+		SwitchDNS:       switchDNS,
+		Health:          health,
+		FailNote:        note,
+		Locked:          locked,
+		Link:            link,
+		Conflicts:       issues,
 		CoreFailed:      c.runner.Failed(),
 		Running:         running,
 		StartedAt:       c.runner.StartedAtUnix(),
@@ -128,7 +202,7 @@ func (c *Controller) Status() StatusResponse {
 		ProxyPort:       st.ProxyPort,
 		AutoStart:       c.autoStart(),
 		Nodes:           st.Nodes,
-		Console:         c.runner.Console(),
+		Console:         stats,
 		Traffic:         c.runner.Traffic(),
 		Net:             netInfo,
 		NAT:             natCopy,
@@ -137,6 +211,30 @@ func (c *Controller) Status() StatusResponse {
 	}
 }
 
+// Check the two listeners before changing forwarding or starting the core.
+// Keep both bound for the duration of this check to catch overlapping ports.
+func checkListeners(st storage.Settings, lan string) error {
+	proxyIP := "127.0.0.1"
+	if st.Mode == config.ModeDownload {
+		proxyIP = lan
+	}
+	for _, endpoint := range []struct {
+		name, host string
+		port       int
+	}{
+		{"内核控制", "127.0.0.1", st.ClashAPIPort},
+		{"代理", proxyIP, st.ProxyPort},
+	} {
+		ln, err := net.Listen("tcp4", fmt.Sprintf("%s:%d", endpoint.host, endpoint.port))
+		if err != nil {
+			return fmt.Errorf("%s端口 %d 不可用，请检查端口占用及网卡地址", endpoint.name, endpoint.port)
+		}
+		defer ln.Close()
+	}
+	return nil
+}
+
+// StartBoost validates network prerequisites, then starts one isolated session.
 func (c *Controller) StartBoost() error {
 	c.ops.Lock()
 	defer c.ops.Unlock()
@@ -145,6 +243,11 @@ func (c *Controller) StartBoost() error {
 	}
 	if c.runner.IsRunning() {
 		return nil
+	}
+	if c.activeLAN != nil {
+		if err := c.cleanup(); err != nil {
+			return err
+		}
 	}
 	// A previous exit watcher may still be waiting for the operation lock.
 	if err := c.gateway.Cleanup(); err != nil {
@@ -168,14 +271,24 @@ func (c *Controller) StartBoost() error {
 	if !hasTag(st.Nodes, st.SelectedTag) {
 		return fmt.Errorf("请重新选择节点")
 	}
-	isWin := runtime.GOOS == "windows"
+	if st.Mode != config.ModeDownload {
+		for _, issue := range c.monitor.Check(netInfo, gateway.InspectLink(netInfo, false), false, false, true) {
+			if issue.Level == "block" {
+				return fmt.Errorf("%s。%s", issue.Reason, issue.Advice)
+			}
+		}
+	}
+	if err := checkListeners(st, netInfo.PCIP); err != nil {
+		return err
+	}
+	useTUN := runtime.GOOS == "windows" && st.Mode != config.ModeDownload
 
 	var dnsListen string
-	enableDNS := isWin
+	enableDNS := useTUN
 	var dnsPortBusy bool
 	var dnsNote string
 
-	if isWin {
+	if useTUN {
 		dnsListen = strings.TrimSpace(netInfo.PCIP)
 		if dnsListen == "" {
 			dnsListen = "0.0.0.0"
@@ -189,7 +302,8 @@ func (c *Controller) StartBoost() error {
 	}
 
 	cfgBytes, err := config.BuildGatewayConfig(config.GatewayOptions{
-		ConsoleIP:    netInfo.SuggestedNSIP,
+		ConsoleIP:     netInfo.SuggestedNSIP,
+		SplitDownload: st.SplitDownload, DownloadTag: st.DownloadTag, ScenePreset: st.ScenePreset,
 		Nodes:        st.Nodes,
 		SelectedTag:  st.SelectedTag,
 		Mode:         st.Mode,
@@ -197,7 +311,7 @@ func (c *Controller) StartBoost() error {
 		ClashAPIPort: st.ClashAPIPort,
 		EnableDNS:    enableDNS,
 		DNSListen:    dnsListen,
-		EnableTUN:    isWin,
+		EnableTUN:    useTUN,
 		LANInterface: netInfo.InterfaceName,
 		LANIP:        netInfo.PCIP,
 		LogLevel:     "info",
@@ -206,7 +320,7 @@ func (c *Controller) StartBoost() error {
 		return err
 	}
 
-	if isWin {
+	if useTUN {
 		if err := c.gateway.PrepareBeforeStart(netInfo.InterfaceIndex, st.HTTPPort); err != nil {
 			return err
 		}
@@ -216,7 +330,7 @@ func (c *Controller) StartBoost() error {
 		return errors.Join(err, c.gateway.Cleanup())
 	}
 
-	if isWin {
+	if useTUN {
 		if err := c.gateway.EnableTunForwarding(c.runner.IsRunning); err != nil {
 			detail := c.runner.LastErrorLine()
 			stopErr := errors.Join(c.runner.Stop(), c.gateway.Cleanup())
@@ -236,6 +350,12 @@ func (c *Controller) StartBoost() error {
 	c.activeLAN = &netInfo
 	c.dnsPortBusy = dnsPortBusy
 	c.dnsNote = dnsNote
+	c.locked = false
+	c.failNote = ""
+	c.failWaiting = false
+	c.cooldown = time.Time{}
+	c.lines = make(map[string]storage.Line)
+	c.beginHealth(st)
 	c.mu.Unlock()
 
 	if c.onState != nil {
@@ -252,13 +372,14 @@ func (c *Controller) StartBoost() error {
 	return nil
 }
 
+// StopBoost shuts down the core, restores gateway state and saves a report.
 func (c *Controller) StopBoost() error {
 	c.ops.Lock()
 	defer c.ops.Unlock()
 	return errors.Join(c.runner.Stop(), c.cleanup())
 }
 
-// Reject queued tray and phone starts once shutdown has begun.
+// Shutdown rejects queued tray and phone starts once shutdown has begun.
 func (c *Controller) Shutdown() error {
 	c.ops.Lock()
 	defer c.ops.Unlock()
@@ -270,6 +391,9 @@ func (c *Controller) cleanup() error {
 	err := c.gateway.Cleanup()
 	c.mu.Lock()
 	c.lastNAT = nil
+	c.health.Stop()
+	c.saveSession()
+	c.health = nil
 	c.activeLAN = nil
 	c.dnsPortBusy = false
 	c.dnsNote = ""
@@ -280,6 +404,7 @@ func (c *Controller) cleanup() error {
 	return err
 }
 
+// ToggleBoost handles the tray action.
 func (c *Controller) ToggleBoost() {
 	if c.runner.IsRunning() {
 		_ = c.StopBoost()
@@ -290,28 +415,49 @@ func (c *Controller) ToggleBoost() {
 
 // selectNode serializes the live switch and save. Never report a change the core rejected.
 func (c *Controller) selectNode(ctx context.Context, tag string) error {
+	return c.selectPath(ctx, tag, false)
+}
+
+func (c *Controller) selectPath(ctx context.Context, tag string, download bool) error {
 	c.ops.Lock()
 	defer c.ops.Unlock()
+	return c.selectLocked(ctx, tag, download, false)
+}
+
+func (c *Controller) selectLocked(ctx context.Context, tag string, download, automatic bool) error {
 	st := c.store.Get()
 	if !hasTag(st.Nodes, tag) {
 		return errors.New("节点不存在，请刷新订阅")
 	}
-	if st.SelectedTag == tag {
+	selector, old := "proxy", st.SelectedTag
+	if download {
+		selector, old = "download_proxy", st.DownloadTag
+		if !st.SplitDownload || st.ScenePreset == "global" || st.Mode == config.ModeDownload || st.DownloadTag == "" {
+			return errors.New("请先停止加速并在设置中启用双线路")
+		}
+	}
+	if old == tag {
 		return nil
 	}
 	live := c.runner.IsRunning()
 	if live {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		if err := c.runner.SwitchNode(ctx, tag); err != nil {
+		if err := c.runner.SwitchSelector(ctx, selector, tag); err != nil {
 			return err
 		}
 	}
-	if err := c.store.Update(func(s *storage.Settings) { s.SelectedTag = tag }); err != nil {
+	if err := c.store.Update(func(s *storage.Settings) {
+		if download {
+			s.DownloadTag = tag
+		} else {
+			s.SelectedTag = tag
+		}
+	}); err != nil {
 		if live {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if rollback := c.runner.SwitchNode(ctx, st.SelectedTag); rollback != nil {
+			if rollback := c.runner.SwitchSelector(ctx, selector, old); rollback != nil {
 				_ = c.runner.Stop()
 				c.cleanup()
 				return errors.New("保存节点和回退均失败，已停止加速")
@@ -319,8 +465,18 @@ func (c *Controller) selectNode(ctx context.Context, tag string) error {
 		}
 		return err
 	}
+	if download {
+		return nil
+	}
 	c.mu.Lock()
 	c.lastNAT = nil
+	if live {
+		c.locked = !automatic
+		c.failNote = ""
+		c.failWaiting = false
+		c.captureLine()
+		c.beginHealth(c.store.Get())
+	}
 	c.mu.Unlock()
 	if live && c.onState != nil {
 		c.onState(true, tag)

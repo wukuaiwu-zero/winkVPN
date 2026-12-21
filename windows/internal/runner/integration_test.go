@@ -42,7 +42,7 @@ func TestLocalCoreSelectorAndTraffic(t *testing.T) {
 	a.Close()
 	b.Close()
 	cfg := fmt.Sprintf(`{"inbounds":[{"type":"mixed","tag":"mixed-in","listen":"127.0.0.1","listen_port":%d}],
- "outbounds":[{"type":"selector","tag":"proxy","outbounds":["first","second"]},{"type":"direct","tag":"first"},{"type":"direct","tag":"second"}],
+ "outbounds":[{"type":"selector","tag":"proxy","outbounds":["first","second"]},{"type":"direct","tag":"first"},{"type":"direct","tag":"second"},{"type":"selector","tag":"download_proxy","outbounds":["first","second"]}],
  "experimental":{"clash_api":{"external_controller":"127.0.0.1:%d"}}}`, port, api)
 	run := NewRunner(core, t.TempDir())
 	if err := run.StartGateway([]byte(cfg), api, "127.0.0.1"); err != nil {
@@ -53,6 +53,21 @@ func TestLocalCoreSelectorAndTraffic(t *testing.T) {
 	defer cancel()
 	if err := run.SwitchNode(ctx, "second"); err != nil {
 		t.Fatal(err)
+	}
+	if err := run.SwitchSelector(ctx, "download_proxy", "second"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.SwitchSelector(ctx, "download_proxy", "first"); err != nil {
+		t.Fatal(err)
+	}
+	dl, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/proxies/download_proxy", api))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dl.Body.Close()
+	var download struct{ Now string }
+	if err = json.NewDecoder(dl.Body).Decode(&download); err != nil || download.Now != "first" {
+		t.Fatal(download, err)
 	}
 	res, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/proxies/proxy", api))
 	if err != nil {

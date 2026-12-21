@@ -14,12 +14,21 @@ import (
 
 // Settings holds persisted WinkVPN user settings and cached subscription nodes.
 type Settings struct {
+	Sessions      []Session `json:"sessions,omitempty"`
+	DownloadTag   string    `json:"download_tag,omitempty"`
+	SplitDownload bool      `json:"split_download,omitempty"`
+	ScenePreset   string    `json:"scene_preset,omitempty"`
+	Game          string    `json:"game,omitempty"`
+	AutoFailover  bool      `json:"auto_failover,omitempty"`
+	Favorites     []string  `json:"favorites,omitempty"`
+
+	ConsoleMAC     string     `json:"console_mac,omitempty"`
 	TrustedIPs     []string   `json:"trusted_ips,omitempty"`
 	SubURL         string     `json:"sub_url"`
 	SubFormat      string     `json:"sub_format,omitempty"`
 	Nodes          []sub.Node `json:"nodes"`
 	SelectedTag    string     `json:"selected_tag"`
-	Mode           string     `json:"mode"` // console_only | global_rule
+	Mode           string     `json:"mode"` // console_only | global_rule | download_proxy
 	HTTPPort       int        `json:"http_port"`
 	ProxyPort      int        `json:"proxy_port"`
 	ClashAPIPort   int        `json:"clash_api_port"`
@@ -111,6 +120,8 @@ func (s *Store) Get() Settings {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	cp := s.settings
+	cp.Sessions = cloneHistory(cp.Sessions)
+	cp.Favorites = append([]string(nil), cp.Favorites...)
 	cp.TrustedIPs = append([]string(nil), cp.TrustedIPs...)
 	if len(s.settings.Nodes) > 0 {
 		cp.Nodes = make([]sub.Node, len(s.settings.Nodes))
@@ -124,6 +135,8 @@ func (s *Store) Update(fn func(*Settings)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.settings
+	next.Sessions = cloneHistory(next.Sessions)
+	next.Favorites = append([]string(nil), next.Favorites...)
 	next.Nodes = append([]sub.Node(nil), next.Nodes...)
 	next.TrustedIPs = append([]string(nil), next.TrustedIPs...)
 	fn(&next)

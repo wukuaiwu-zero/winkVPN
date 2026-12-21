@@ -109,6 +109,9 @@ func TestTestViaSOCKS5Mock(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if ms, err := QuickRTT(ctx, tcpLn.Addr().String(), "127.0.0.1:3478"); err != nil || ms < 1 {
+		t.Fatalf("quick RTT %d / %v", ms, err)
+	}
 	res := TestViaSOCKS5(ctx, tcpLn.Addr().String(), []string{"127.0.0.1:3478", "127.0.0.1:3479"})
 	if !res.SupportsUDP || res.NATType != "NAT A" {
 		t.Fatalf("expected NAT A from mock server, got %+v", res)

@@ -19,6 +19,7 @@ async function poll() {
       return;
     }
     offline = true;
+    $('notice').classList.remove('info');
     batch?.controller.abort();
     $('notice').textContent = e.message;
     $('notice').hidden = false;
@@ -73,6 +74,7 @@ async function measure(rows) {
       const samples = [];
       measurements.set(tag, { pending: true });
       renderNodes();
+      if (!offline) renderLink(statusData);
       for (let i = 0; i < count && !controller.signal.aborted; i++) {
         try {
           const result = await api(
@@ -109,9 +111,80 @@ async function measure(rows) {
     await Promise.all(Array.from({ length: Math.min(4, rows.length) }, worker));
   } finally {
     batch = null;
-    if (!offline) renderNodes();
+    if (!offline) render();
   }
 }
+async function checkCurrent() {
+  const node = selected();
+  if (offline || busy || batch) return;
+  if (!node || (remote && !statusData.running)) return openSheet('diagnosis');
+  if (statusData.running) return measure([node]);
+  const tag = node.tag;
+  busy = true;
+  revision++;
+  measurements.set(tag, { pending: true });
+  render();
+  try {
+    const result = await api('node/preflight?tag=' + encodeURIComponent(tag), {}, 16000);
+    measurements.set(tag, { delay: result.delay_ms, count: 1, total: 1 });
+    toast('当前线路 HTTP 延迟 ' + result.delay_ms + ' ms');
+  } catch (e) {
+    measurements.set(tag, { delay: null, count: 0, total: 1 });
+    toast(e.message);
+  } finally {
+    busy = false;
+    render();
+  }
+}
+$('httpProbe').onclick = checkCurrent;
+$('routeCheck').onclick = () =>
+  scene === 'game' && statusData.running ? openSheet('diagnosis') : checkCurrent();
+$('mode').onchange = modeNote;
+$('discover').onclick = async () => {
+  const list = $('devices');
+  list.textContent = '正在读取本机设备记录…';
+  try {
+    const { devices } = await api('lan/devices');
+    list.textContent = devices?.length
+      ? '核对 Switch 设置里的 IP 和 MAC，点击确认后保存。'
+      : '暂无记录，请让主机联网，或手动填写 IP。';
+    for (const d of devices || []) {
+      const label = d.remembered ? '曾选主机' : d.is_nintendo ? '疑似 Nintendo' : '其他设备';
+      const b = button(label + ' · ' + d.ip + (d.recent ? '' : ' · 缓存'), async () => {
+        if (!confirm('确认 Switch 地址为 ' + d.ip + '？将保存此 IP 和设备记录。')) return;
+        if (await change('settings', { custom_switch_ip: d.ip, console_mac: d.mac }, '已记住主机地址')) {
+          $('ip').value = d.ip;
+          list.replaceChildren();
+        }
+      });
+      b.append(element('small', d.mac));
+      b.setAttribute('aria-pressed', d.selected);
+      b.classList.toggle('likely', d.is_nintendo || d.remembered);
+      list.append(b);
+    }
+  } catch (e) {
+    list.textContent = e.message;
+  }
+};
+$('editAddress').onclick = () => {
+  openSheet('settings');
+  $('ip').focus();
+  $('ip').select();
+};
+all('[data-engine]').forEach((b) => {
+  b.onclick = async () => {
+    if (offline || busy || statusData.running || b.getAttribute('aria-pressed') === 'true') return;
+    const mode = b.dataset.engine;
+    const lite = mode === 'download_proxy';
+    if (await change('settings', { mode })) {
+      toast(
+        lite
+          ? '已切到轻量下载，主机请使用路由器网关和 HTTP 代理'
+          : '已切到主机网关，请关闭主机代理并更新网关和 DNS',
+      );
+    }
+  };
+});
 $('batch').onclick = () => measure(filteredNodes());
 $('expand').onclick = () => {
   expanded = !expanded;
@@ -124,7 +197,7 @@ $('search').oninput = () => {
   $('nodes').scrollTop = 0;
 };
 all('[data-scene]').forEach(
-  b =>
+  (b) =>
     (b.onclick = () => {
       if (b.dataset.scene === scene) return;
       batch?.controller.abort();
@@ -138,7 +211,7 @@ all('[data-scene]').forEach(
     }),
 );
 all('[data-sort]').forEach(
-  b =>
+  (b) =>
     (b.onclick = () => {
       reversed = sortBy === b.dataset.sort && !reversed;
       sortBy = b.dataset.sort;
@@ -149,18 +222,36 @@ all('[data-sort]').forEach(
 $('boost').onclick = async () => {
   const s = statusData;
   if (s.running) {
+    if (
+      s.console?.active &&
+      !confirm(
+        isDownload(s)
+          ? '主机仍有连接，停用后请关闭 Switch 代理。继续停止吗？'
+          : '主机仍有连接，请先切回日常 Wi-Fi，避免断网。继续停止吗？',
+      )
+    )
+      return;
     batch?.controller.abort();
-    await change('boost/stop', {}, '网关已停止，主机请切回日常 Wi-Fi');
+    await change(
+      'boost/stop',
+      {},
+      isDownload(s) ? '代理已停止，请关闭 Switch 代理' : '网关已停止，主机请切回日常 Wi-Fi',
+    );
   } else if (!selected()) {
     if (remote) return toast('请先在电脑上导入订阅');
     openSheet('settings');
+  } else if (s.link?.lan_ready === false || s.conflicts?.some((issue) => issue.level === 'block')) {
+    openSheet('diagnosis');
+  } else if (s.link?.address_valid === false) {
+    openSheet('settings');
+    $('ip').focus();
   } else if (scene === 'game' && !selected().supports_udp) {
-    if (!s.nodes.some(n => n.supports_udp)) return openSheet('settings');
+    if (!s.nodes.some((n) => n.supports_udp)) return openSheet('settings');
     $('search').value = '';
     renderNodes();
     $('nodes').querySelector('.pick')?.focus();
     toast('请在列表中选择支持 UDP 的线路');
-  } else if (s.net.platform === 'windows' && !s.net.is_admin) {
+  } else if (needsAdmin(s)) {
     if (remote) return toast('请在电脑上以管理员身份重启 WinkVPN');
     if (confirm('开启网关需要管理员权限，立即重启 WinkVPN？')) $('admin').click();
   } else await change('boost/start');
@@ -204,9 +295,14 @@ function openSheet(id) {
   $(id).showModal();
   $(id).scrollTop = 0;
   if (id === 'settings') {
+    $('devices').replaceChildren();
     $('mode').value = statusData.mode;
+    openStrategy(statusData);
+    modeNote();
     $('ip').value = statusData.custom_switch_ip || '';
     $('ip').placeholder = statusData.net.suggested_ns_ip || '自动建议';
+  } else if (id === 'reports') {
+    showSessions(statusData);
   } else if (id === 'remote') {
     const net = statusData.net;
     const address = 'http://' + net.pc_ip + ':' + statusData.http_port;
@@ -215,7 +311,7 @@ function openSheet(id) {
     refreshClients();
   } else if (id === 'logs') loadLogs();
 }
-all('[data-open]').forEach(b => (b.onclick = () => openSheet(b.dataset.open)));
+all('[data-open]').forEach((b) => (b.onclick = () => openSheet(b.dataset.open)));
 $('refreshLogs').onclick = loadLogs;
 $('copyLogs').onclick = async () => {
   try {
@@ -225,7 +321,7 @@ $('copyLogs').onclick = async () => {
     toast('复制失败，请手动选择文本');
   }
 };
-$('subscription').onsubmit = async e => {
+$('subscription').onsubmit = async (e) => {
   e.preventDefault();
   if (await change('sub/update', { sub_url: $('url').value.trim() }, '订阅已更新')) {
     $('url').value = '';
@@ -237,11 +333,19 @@ $('subscription').onsubmit = async e => {
     $('settings').close();
   }
 };
-$('gateway').onsubmit = async e => {
+$('gateway').onsubmit = async (e) => {
   e.preventDefault();
   await change(
     'settings',
-    { mode: $('mode').value, custom_switch_ip: $('ip').value.trim() },
+    {
+      mode: $('mode').value,
+      custom_switch_ip: $('ip').value.trim(),
+      auto_failover: $('autoFailover').checked,
+      scene_preset: $('preset').value,
+      game: $('game').value,
+      split_download: $('split').checked,
+      download_tag: $('downloadTag').value,
+    },
     '网关设置已保存',
   );
 };
@@ -252,7 +356,7 @@ $('exit').onclick = async () => {
     window.close();
 };
 all('[data-power]').forEach(
-  b =>
+  (b) =>
     (b.onclick = () => {
       const action = b.dataset.power;
       if (action === 'cancel-shutdown' || confirm('确定让电脑' + b.textContent + '？'))
@@ -260,3 +364,31 @@ all('[data-power]').forEach(
     }),
 );
 watch();
+async function diagnostics(repair) {
+  if (repair && !confirm('仅为本模式的 WinkVPN 程序和端口补充专用网络、本地子网入站规则。继续吗？'))
+    return;
+  const box = $('diagResults'),
+    session = statusData.started_at,
+    mode = statusData.mode;
+  $('repair').hidden = true;
+  $('diagnose').disabled = true;
+  box.textContent = '正在核对本机设置…';
+  try {
+    const data = await api(repair ? 'diagnosis/firewall' : 'diagnosis/check', {}, 16000);
+    if (statusData.started_at !== session || statusData.mode !== mode) return;
+    box.replaceChildren(
+      ...[data.dns, data.firewall].map((d) => {
+        const p = element('p', (d.level === 'ok' ? '正常 · ' : '警告 · ') + d.text);
+        p.dataset.tone = d.level === 'ok' ? 'good' : '';
+        return p;
+      }),
+    );
+    $('repair').hidden = !data.can_repair;
+  } catch (e) {
+    box.textContent = e.message;
+  } finally {
+    $('diagnose').disabled = false;
+  }
+}
+$('diagnose').onclick = () => diagnostics(false);
+$('repair').onclick = () => diagnostics(true);

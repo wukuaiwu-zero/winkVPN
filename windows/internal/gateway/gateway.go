@@ -52,6 +52,33 @@ type NetInfo struct {
 	Platform       string `json:"platform"`
 }
 
+// LinkStatus reports live observations even when NetInfo is pinned to the
+// addresses used to start the current session. A missing pointer means unknown.
+type LinkStatus struct {
+	RouteInterface string `json:"route_interface,omitempty"`
+	LANReady       bool   `json:"lan_ready"`
+	AddressValid   bool   `json:"address_valid"`
+	LANForwarding  *bool  `json:"lan_forwarding,omitempty"`
+	TunForwarding  *bool  `json:"tun_forwarding,omitempty"`
+	OtherRoute     string `json:"other_route,omitempty"`
+}
+
+func InspectLink(info NetInfo, checkTUN bool) LinkStatus {
+	link := LinkStatus{AddressValid: ValidSwitchIP(info.SuggestedNSIP, info)}
+	iface, err := net.InterfaceByIndex(info.InterfaceIndex)
+	if err == nil && iface.Name == info.InterfaceName && iface.Flags&net.FlagUp != 0 {
+		addrs, _ := iface.Addrs()
+		for _, a := range addrs {
+			if ip, ok := a.(*net.IPNet); ok && ip.IP.String() == info.PCIP && FormatMask(ip.Mask) == info.SubnetMask {
+				link.LANReady = true
+				break
+			}
+		}
+	}
+	inspectRouting(&link, info.InterfaceIndex, checkTUN)
+	return link
+}
+
 // hostRange returns the usable IPv4 host interval, excluding network and broadcast.
 func hostRange(pcIP, maskStr string) (uint32, uint32, bool) {
 	ip := net.ParseIP(pcIP).To4()

@@ -31,6 +31,24 @@
   --danger: #ff8eaa;
   --hero: linear-gradient(114deg, #272857, #373b91 58%, #7361d7);
 }
+[data-theme='tide'] {
+  color-scheme: dark;
+  --bg: #0a101c;
+  --panel: #121d2c;
+  --line: #243344;
+  --ink: #f0f6ff;
+  --dim: #9dacc1;
+  --accent: #5be6c8;
+  --ok: #66eac0;
+  --danger: #ff978e;
+  --left: #44ddf4;
+  --right: #ff7964;
+  --hero: radial-gradient(ellipse at 79% 97%, #1e5674 0%, transparent 50%),
+    linear-gradient(109deg, #102339 22%, #114957 89%, #16666a);
+  --cta: #052f31;
+  --cta-bg: #67f0cd;
+  --radius: 17px;
+}
 [data-theme='sea'] {
   --bg: #eff8f7;
   --line: #dceaea;

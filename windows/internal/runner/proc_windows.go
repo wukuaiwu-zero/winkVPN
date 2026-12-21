@@ -5,6 +5,7 @@ package runner
 import (
 	"fmt"
 	"os/exec"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -52,7 +53,11 @@ func startCore(cmd *exec.Cmd) (func(), error) {
 	return release, nil
 }
 
+var consoleSignal sync.Mutex
+
 func interruptCore(cmd *exec.Cmd) error {
+	consoleSignal.Lock()
+	defer consoleSignal.Unlock()
 	pid := uint32(cmd.Process.Pid)
 	// A console build already shares the child's console. A windowsgui
 	// build must attach briefly to send CTRL_BREAK to just the child's group.

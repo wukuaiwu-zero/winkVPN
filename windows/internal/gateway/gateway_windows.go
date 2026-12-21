@@ -47,10 +47,12 @@ type mibIPForwardRow struct {
 
 // Manager controls Windows IP forwarding, firewall rules, elevation, Task Scheduler autostart, and power.
 type Manager struct {
-	mu           sync.Mutex
-	enabledLAN   uint64
-	tunRoutes    []windows.MibIpForwardRow2
-	rulesEnsured bool
+	mu         sync.Mutex
+	enabledLAN uint64
+	tunRoutes  []windows.MibIpForwardRow2
+	record     *journal
+	statePath  string
+	corePath   string
 }
 
 func NewManager() *Manager {
@@ -81,7 +83,8 @@ func (m *Manager) InspectLAN() (NetInfo, error) {
 		Platform: "windows",
 	}
 
-	bestIdx, gwIP := getBestInterface()
+	bestIdx := getBestInterface()
+	routers := lanRouters()
 
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -94,7 +97,8 @@ func (m *Manager) InspectLAN() (NetInfo, error) {
 			continue
 		}
 		lowerName := strings.ToLower(iface.Name)
-		if strings.Contains(lowerName, "winktun") || strings.Contains(lowerName, "vmware") ||
+		if len(iface.HardwareAddr) == 0 || iface.Flags&net.FlagPointToPoint != 0 ||
+			strings.Contains(lowerName, "winktun") || strings.Contains(lowerName, "vmware") ||
 			strings.Contains(lowerName, "virtualbox") || strings.Contains(lowerName, "vethernet") {
 			continue
 		}
@@ -111,6 +115,10 @@ func (m *Manager) InspectLAN() (NetInfo, error) {
 			if ip4 == nil || ip4.IsLinkLocalUnicast() {
 				continue
 			}
+			gwIP := routers[iface.Index]
+			if gwIP != "" && !ipNet.Contains(net.ParseIP(gwIP)) {
+				continue
+			}
 			cand := NetInfo{
 				InterfaceName:  iface.Name,
 				InterfaceIndex: iface.Index,
@@ -125,7 +133,7 @@ func (m *Manager) InspectLAN() (NetInfo, error) {
 			if bestIdx > 0 && iface.Index == bestIdx {
 				return cand, nil
 			}
-			if fallback == nil {
+			if fallback == nil || (fallback.RouterGateway == "" && gwIP != "") {
 				cp := cand
 				fallback = &cp
 			}
@@ -137,23 +145,67 @@ func (m *Manager) InspectLAN() (NetInfo, error) {
 	return info, fmt.Errorf("未检测到可用局域网网卡")
 }
 
-func getBestInterface() (int, string) {
+// A tunnel can own the public route. Do not use its next hop as the LAN
+// router, or hand out that router's IP as a suggested console address.
+func lanRouters() map[int]string {
+	var table *windows.MibIpForwardTable2
+	if err := windows.GetIpForwardTable2(windows.AF_INET, &table); err != nil {
+		return nil
+	}
+	defer windows.FreeMibTable(unsafe.Pointer(table))
+	routers := make(map[int]string)
+	for _, row := range table.Rows() {
+		if row.DestinationPrefix.PrefixLength != 0 || row.NextHop.Family != windows.AF_INET {
+			continue
+		}
+		hop := (*windows.RawSockaddrInet4)(unsafe.Pointer(&row.NextHop))
+		ip := net.IP(hop.Addr[:])
+		if !ip.IsUnspecified() {
+			routers[int(row.InterfaceIndex)] = ip.String()
+		}
+	}
+	return routers
+}
+
+func inspectRouting(link *LinkStatus, index int, checkTUN bool) {
+	forwarding := func(i int) *bool {
+		row := windows.MibIpInterfaceRow{Family: windows.AF_INET, InterfaceIndex: uint32(i)}
+		if i <= 0 || windows.GetIpInterfaceEntry(&row) != nil {
+			return nil
+		}
+		on := row.ForwardingEnabled != 0
+		return &on
+	}
+	link.LANForwarding = forwarding(index)
+	if checkTUN {
+		off := false
+		link.TunForwarding = &off
+		if tun, err := net.InterfaceByName("WinkTun"); err == nil && tun.Flags&net.FlagUp != 0 {
+			link.TunForwarding = forwarding(tun.Index)
+		}
+	}
+	if best := getBestInterface(); best > 0 {
+		if adapter, err := net.InterfaceByIndex(best); err == nil {
+			link.RouteInterface = adapter.Name
+			if (checkTUN && adapter.Name != "WinkTun") || (!checkTUN && best != index) {
+				link.OtherRoute = adapter.Name
+			}
+		}
+	}
+}
+
+func getBestInterface() int {
 	var row mibIPForwardRow
 	// 8.8.8.8 in network byte order
 	dest := uint32(0x08080808)
 	r1, _, _ := procGetBest.Call(uintptr(dest), 0, uintptr(unsafe.Pointer(&row)))
 	if r1 != 0 {
-		return 0, ""
+		return 0
 	}
-	nhBytes := (*[4]byte)(unsafe.Pointer(&row.DwForwardNextHop))
-	gw := net.IPv4(nhBytes[0], nhBytes[1], nhBytes[2], nhBytes[3]).String()
-	if gw == "0.0.0.0" {
-		gw = ""
-	}
-	return int(row.DwForwardIfIndex), gw
+	return int(row.DwForwardIfIndex)
 }
 
-// PrepareBeforeStart ensures Windows Firewall rules and enables IPv4 forwarding on the LAN NIC.
+// PrepareBeforeStart records and enables IPv4 forwarding on the LAN NIC.
 func (m *Manager) PrepareBeforeStart(ifIndex int, httpPort int) error {
 	if !IsAdmin() {
 		return fmt.Errorf("开启 Switch 透明网关需要管理员权限，请右键以管理员身份运行 WinkVPN")
@@ -166,11 +218,8 @@ func (m *Manager) PrepareBeforeStart(ifIndex int, httpPort int) error {
 		return fmt.Errorf("WinkTun 已存在，请先退出其他 WinkVPN 实例")
 	}
 
-	if !m.rulesEnsured {
-		ensureFirewallRule("WinkVPN-Web-TCP", "TCP", httpPort)
-		ensureFirewallRule("WinkVPN-DNS-UDP", "UDP", 53)
-		ensureFirewallRule("WinkVPN-DNS-TCP", "TCP", 53)
-		m.rulesEnsured = true
+	if _, err := os.Stat(m.statePath); !errors.Is(err, os.ErrNotExist) || m.statePath == "" {
+		return errors.New("上次网关状态尚未确认，请查看连接诊断并以管理员身份重启")
 	}
 
 	if ifIndex > 0 {
@@ -179,13 +228,22 @@ func (m *Manager) PrepareBeforeStart(ifIndex int, httpPort int) error {
 		if err := windows.GetIpInterfaceEntry(&row); err != nil {
 			return fmt.Errorf("无法读取网卡转发状态: %w", err)
 		}
+		n, err := net.InterfaceByIndex(ifIndex)
+		if err != nil {
+			return err
+		}
+		m.record = &journal{Version: 1, Owner: uint32(os.Getpid()), Index: ifIndex, LUID: row.InterfaceLuid, Name: n.Name, MAC: n.HardwareAddr.String(), SharingBefore: sharingEnabled(), ForwardingBefore: row.ForwardingEnabled != 0}
+		if err := m.persistLocked(); err != nil {
+			m.record = nil
+			return fmt.Errorf("保存网络恢复记录失败: %w", err)
+		}
 		if row.ForwardingEnabled != 0 {
 			return nil
 		}
-		if err := setIPv4Forwarding(ifIndex, true); err != nil {
-			return fmt.Errorf("开启物理网卡 IP 转发失败: %w", err)
-		}
 		m.enabledLAN = row.InterfaceLuid
+		if err := setIPv4Forwarding(ifIndex, true); err != nil {
+			return errors.Join(fmt.Errorf("开启物理网卡 IP 转发失败: %w", err), m.cleanupLocked())
+		}
 	}
 	return nil
 }
@@ -211,7 +269,11 @@ func (m *Manager) EnableTunForwarding(isAlive func() bool) error {
 			}
 			m.mu.Lock()
 			m.tunRoutes = routes
+			persistErr := m.persistLocked()
 			m.mu.Unlock()
+			if persistErr != nil {
+				return fmt.Errorf("保存 WinkTun 路由失败: %w", persistErr)
+			}
 			if err := setIPv4Forwarding(iface.Index, true); err != nil {
 				if isAlive != nil && !isAlive() {
 					return ErrCoreExited
@@ -270,13 +332,17 @@ func removeTunRoute(route windows.MibIpForwardRow2) error {
 func sameTunRoute(saved, current windows.MibIpForwardRow2) bool {
 	return saved.InterfaceLuid != 0 && current.InterfaceLuid == saved.InterfaceLuid &&
 		current.InterfaceIndex == saved.InterfaceIndex &&
-		current.Protocol == windows.MIB_IPPROTO_NETMGMT &&
+		current.Protocol == windows.MIB_IPPROTO_NETMGMT && current.Metric == saved.Metric && current.Origin == saved.Origin &&
 		current.DestinationPrefix == saved.DestinationPrefix && current.NextHop == saved.NextHop
 }
 
 func (m *Manager) Cleanup() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.cleanupLocked()
+}
+
+func (m *Manager) cleanupLocked() error {
 	var result error
 	if len(m.tunRoutes) > 0 {
 		if iface, err := net.InterfaceByName("WinkTun"); err == nil && iface.Index == int(m.tunRoutes[0].InterfaceIndex) {
@@ -295,12 +361,26 @@ func (m *Manager) Cleanup() error {
 		row := windows.MibIpInterfaceRow{Family: windows.AF_INET, InterfaceLuid: m.enabledLAN}
 		err := windows.GetIpInterfaceEntry(&row)
 		if err == nil && row.ForwardingEnabled != 0 {
-			err = setIPv4Forwarding(int(row.InterfaceIndex), false)
+			n, _ := net.InterfaceByIndex(int(row.InterfaceIndex))
+			if m.record != nil && !m.record.SharingBefore && sharingEnabled() {
+				err = errors.New("共享服务在本次加速期间启动，已保留转发设置，请核对网络共享")
+			} else if m.record == nil || !m.record.matches(n, &row) {
+				err = errors.New("网卡身份已变化，取消恢复")
+			} else {
+				err = setIPv4Forwarding(int(row.InterfaceIndex), false)
+			}
 		}
 		if err != nil && !errors.Is(err, windows.ERROR_NOT_FOUND) {
 			result = errors.Join(result, fmt.Errorf("恢复网卡转发失败: %w", err))
 		} else {
 			m.enabledLAN = 0
+		}
+	}
+	if result == nil && m.record != nil {
+		if err := os.Remove(m.statePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			result = err
+		} else {
+			m.record = nil
 		}
 	}
 	if result != nil {
@@ -321,17 +401,6 @@ func setIPv4Forwarding(ifIndex int, enabled bool) error {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-func ensureFirewallRule(name, proto string, port int) {
-	del := exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name="+name)
-	hideCmd(del)
-	_ = del.Run()
-
-	add := exec.Command("netsh", "advfirewall", "firewall", "add", "rule",
-		"name="+name, "dir=in", "action=allow", "remoteip=localsubnet", "protocol="+proto, "localport="+strconv.Itoa(port))
-	hideCmd(add)
-	_ = add.Run()
 }
 
 // IsAutoStartEnabled checks whether the WinkVPN elevated logon task exists.

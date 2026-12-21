@@ -231,6 +231,19 @@ func TestSingBoxCheckSchema(t *testing.T) {
 		t.Fatalf("sing-box check gateway-nodns.json failed: %v\n%s", err, string(out))
 	}
 
+	download, err := BuildGatewayConfig(GatewayOptions{
+		Nodes: sampleNodes(), Mode: ModeDownload, ConsoleIP: "192.168.1.210", LANIP: "192.168.1.10",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	downloadFile := filepath.Join(tmpDir, "download.json")
+	if err := os.WriteFile(downloadFile, download, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(sbPath, "check", "-c", downloadFile).CombinedOutput(); err != nil {
+		t.Fatalf("sing-box check download.json failed: %v\n%s", err, out)
+	}
 	px, err := BuildProxyConfig(ProxyOptions{
 		Nodes:        sampleNodes(),
 		SelectedTag:  "🇭🇰 香港03",
@@ -246,6 +259,66 @@ func TestSingBoxCheckSchema(t *testing.T) {
 	}
 	if out, err := exec.Command(sbPath, "check", "-c", pxFile).CombinedOutput(); err != nil {
 		t.Fatalf("sing-box check proxy.json failed: %v\n%s", err, string(out))
+	}
+}
+
+func TestDownloadIsolated(t *testing.T) {
+	opts := GatewayOptions{Nodes: sampleNodes(), Mode: ModeDownload, ConsoleIP: "192.168.1.210", LANIP: "192.168.1.10",
+		EnableDNS: true, EnableTUN: true, ProxyPort: 24242}
+	raw, err := BuildGatewayConfig(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Inbounds []struct {
+			Type, Listen string
+			Port         int `json:"listen_port"`
+		}
+		Route struct {
+			Rules []struct {
+				Source []string `json:"source_ip_cidr"`
+				Invert bool
+				Action string
+			}
+			Final string
+		}
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Inbounds) != 1 || cfg.Inbounds[0].Listen != opts.LANIP || cfg.Inbounds[0].Type != "http" || cfg.Inbounds[0].Port != opts.ProxyPort {
+		t.Fatal("download must bind only one HTTP listener on LAN")
+	}
+	rule := cfg.Route.Rules[0]
+	if cfg.Route.Final != "proxy" || !rule.Invert || rule.Action != "reject" || !slices.Equal(rule.Source, []string{opts.ConsoleIP + "/32"}) {
+		t.Fatal("missing source restriction")
+	}
+	for _, addr := range []string{"", "0.0.0.0", "203.0.113.1", opts.LANIP, "::1"} {
+		opts.ConsoleIP = addr
+		if _, err := BuildGatewayConfig(opts); err == nil {
+			t.Fatalf("accepted unsupported console %q", addr)
+		}
+	}
+}
+
+func TestProbeConfigOnlyListensOnLoopbackController(t *testing.T) {
+	raw, err := BuildProxyConfig(ProxyOptions{Nodes: sampleNodes(), ProbeOnly: true, ClashAPIPort: 34601})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Inbounds     []any
+		Experimental struct {
+			API struct {
+				Controller string `json:"external_controller"`
+			} `json:"clash_api"`
+		}
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Inbounds) != 0 || cfg.Experimental.API.Controller != "127.0.0.1:34601" {
+		t.Fatal("unexpected preflight listeners")
 	}
 }
 

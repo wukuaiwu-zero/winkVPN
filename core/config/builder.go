@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	"winkvpn/core/sub"
@@ -13,24 +14,28 @@ import (
 const (
 	ModeConsoleOnly = "console_only"
 	ModeGlobalRule  = "global_rule"
+	ModeDownload    = "download_proxy"
 	// This address must stay inside WinkTun even when PC resolvers bypass it.
 	SwitchFallbackDNS = "8.8.8.8"
 )
 
 // GatewayOptions configures Windows LAN Gateway + TUN transparent proxy generation for sing-box v1.14.
 type GatewayOptions struct {
-	ConsoleIP    string
-	Nodes        []sub.Node
-	SelectedTag  string
-	Mode         string // "console_only" (default) or "global_rule"
-	ProxyPort    int    // mixed inbound port for local STUN test & HTTP fallback (default 17891)
-	ClashAPIPort int    // Clash API port (default 19090)
-	EnableDNS    bool   // bind direct DNS inbound on port 53 for Switch DNS hijack (default true)
-	DNSListen    string // IP address to bind dns-in (defaults to "0.0.0.0" when empty)
-	EnableTUN    bool   // enable WinkTun gvisor TUN inbound (default true)
-	LANInterface string // physical uplink selected before installing TUN routes
-	LANIP        string // physical IPv4 source for outbound sockets
-	LogLevel     string // info, warn, error
+	SplitDownload bool
+	DownloadTag   string
+	ScenePreset   string
+	ConsoleIP     string
+	Nodes         []sub.Node
+	SelectedTag   string
+	Mode          string // ModeConsoleOnly (default), ModeGlobalRule or ModeDownload
+	ProxyPort     int    // mixed inbound port for local STUN test & HTTP fallback (default 17891)
+	ClashAPIPort  int    // Clash API port (default 19090)
+	EnableDNS     bool   // bind direct DNS inbound on port 53 for Switch DNS hijack (default true)
+	DNSListen     string // IP address to bind dns-in (defaults to "0.0.0.0" when empty)
+	EnableTUN     bool   // enable WinkTun gvisor TUN inbound (default true)
+	LANInterface  string // physical uplink selected before installing TUN routes
+	LANIP         string // physical IPv4 source for outbound sockets
+	LogLevel      string // info, warn, error
 }
 
 // ProxyOptions configures lightweight standalone HTTP/SOCKS5 proxy (Android / dev testing).
@@ -40,6 +45,7 @@ type ProxyOptions struct {
 	ProxyPort    int
 	ClashAPIPort int
 	LogLevel     string
+	ProbeOnly    bool // expose only the loopback controller, no proxy listener
 }
 
 // BuildGatewayConfig builds a sing-box v1.14 configuration for Windows Switch LAN Gateway mode.
@@ -63,6 +69,9 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 	outbounds, selectorDefault := buildOutbounds(opts.Nodes, opts.SelectedTag)
 	if selectorDefault == "" {
 		return nil, errors.New("未找到有效节点")
+	}
+	if opts.Mode == ModeDownload {
+		return buildDownloadConfig(opts, outbounds)
 	}
 
 	inbounds := make([]map[string]any, 0, 3)
@@ -165,7 +174,39 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 		map[string]any{"ip_is_private": true, "outbound": "direct"},
 	)
 
-	if opts.Mode == ModeGlobalRule {
+	// Only console TCP connections with a recognized content hostname qualify.
+	// Never split account, matchmaking, general UDP, or unrelated PC traffic.
+	split := false
+	if opts.EnableTUN && opts.SplitDownload && opts.DownloadTag != "" && opts.ScenePreset != "global" {
+		tags := outbounds[0]["outbounds"].([]string)
+		if slices.Contains(tags, opts.DownloadTag) {
+			if slices.Contains(tags, "download_proxy") {
+				return nil, errors.New("节点名称 download_proxy 与下载分流器冲突，请重命名")
+			}
+			ip := net.ParseIP(opts.ConsoleIP).To4()
+			if ip == nil {
+				return nil, errors.New("下载分流需要有效主机 IP")
+			}
+			split = true
+			outbounds = append(outbounds, map[string]any{"type": "selector", "tag": "download_proxy", "outbounds": tags, "default": opts.DownloadTag})
+			domains := []string{"atum.hac.lp1.d4c.nintendo.net", "atumn.hac.lp1.d4c.nintendo.net"}
+			if opts.ScenePreset == "eshop_fast" {
+				domains = append(domains, "bvc-hac-lp1.cdn.nintendo.net", "bcat-list-lp1.cdn.nintendo.net")
+			}
+			routeRules = append(routeRules, map[string]any{"inbound": "tun-in", "network": "tcp", "source_ip_cidr": []string{ip.String() + "/32"}, "domain": domains, "outbound": "download_proxy"})
+		}
+	}
+	if opts.Mode == ModeGlobalRule && opts.ScenePreset != "global" {
+		if opts.EnableTUN && split && opts.ScenePreset != "p2p_strict" {
+			routeRules = append(routeRules, map[string]any{"inbound": "tun-in", "network": "udp", "source_ip_cidr": []string{opts.ConsoleIP + "/32"}, "outbound": "proxy"})
+		}
+		if opts.EnableTUN && opts.ScenePreset == "p2p_strict" {
+			ip := net.ParseIP(opts.ConsoleIP).To4()
+			if ip == nil {
+				return nil, errors.New("严格联机需要有效主机 IP")
+			}
+			routeRules = append(routeRules, map[string]any{"inbound": "tun-in", "source_ip_cidr": []string{ip.String() + "/32"}, "outbound": "proxy"})
+		}
 		// Global rule mode: bypass obvious Chinese domestic domains, proxy the rest.
 		routeRules = append(routeRules, map[string]any{
 			"domain_suffix": domesticDomainSuffixes(),
@@ -187,6 +228,7 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 			"timestamp": true,
 		},
 		"dns": map[string]any{
+			"reverse_mapping": split,
 			"servers": []map[string]any{
 				{
 					"tag":    "dns_remote",
@@ -216,6 +258,39 @@ func BuildGatewayConfig(opts GatewayOptions) ([]byte, error) {
 	}
 
 	return json.MarshalIndent(cfg, "", "  ")
+}
+
+// The console explicitly opts into an HTTP proxy. Keep this independent of the
+// TUN, DNS listener, LAN forwarding and the local SOCKS-based UDP diagnostic.
+func buildDownloadConfig(opts GatewayOptions, outbounds []map[string]any) ([]byte, error) {
+	lan := net.ParseIP(opts.LANIP).To4()
+	console := net.ParseIP(opts.ConsoleIP).To4()
+	if !lan.IsPrivate() || !console.IsPrivate() || lan.Equal(console) {
+		return nil, errors.New("轻量下载需要电脑与主机使用不同的局域网 IPv4 地址")
+	}
+	return json.MarshalIndent(map[string]any{
+		"log": map[string]any{"level": opts.LogLevel, "timestamp": true},
+		"dns": map[string]any{
+			"servers":  []map[string]any{{"type": "local", "tag": "system"}},
+			"strategy": "ipv4_only",
+		},
+		"inbounds": []map[string]any{{
+			"type": "http", "tag": "download-in",
+			"listen": lan.String(), "listen_port": opts.ProxyPort,
+		}},
+		"outbounds": outbounds,
+		"route": map[string]any{
+			"default_domain_resolver": "system",
+			"rules": []map[string]any{
+				{"source_ip_cidr": []string{console.String() + "/32"}, "invert": true, "action": "reject"},
+				{"ip_is_private": true, "action": "reject"},
+			},
+			"final": "proxy",
+		},
+		"experimental": map[string]any{
+			"clash_api": map[string]any{"external_controller": fmt.Sprintf("127.0.0.1:%d", opts.ClashAPIPort)},
+		},
+	}, "", "  ")
 }
 
 // BuildProxyConfig builds a sing-box v1.14 configuration for standalone HTTP/SOCKS5 proxy mode
@@ -292,6 +367,9 @@ func BuildProxyConfig(opts ProxyOptions) ([]byte, error) {
 		},
 	}
 
+	if opts.ProbeOnly {
+		delete(cfg, "inbounds")
+	}
 	return json.MarshalIndent(cfg, "", "  ")
 }
 

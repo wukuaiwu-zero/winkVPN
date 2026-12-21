@@ -34,7 +34,18 @@ data class RemoteStatus(
     val downBps: Long,
     val pcIp: String,
     val suggestedNsIp: String,
-    val nat: RemoteNAT?
+    val nat: RemoteNAT?,
+    val modern: Boolean = false,
+    val udpConnections: Int = 0,
+    val healthSource: String = "",
+    val healthState: String = "",
+    val rtt: Long = 0L,
+    val loss: Double = 0.0,
+    val jitter: Long = 0L,
+    val consoleSeen: Boolean = false,
+    val locked: Boolean = false,
+    val warning: String = "",
+    val downloadTag: String = ""
 )
 
 object RemoteClient {
@@ -147,7 +158,14 @@ object RemoteClient {
             )
         }
 
-        val trafficObj = root.optJSONObject("traffic")
+        val modern = root.has("link")
+        val console = root.optJSONObject("console")
+        val trafficObj = if (modern) console else root.optJSONObject("traffic")
+        val health = root.optJSONObject("health")
+        val conflicts = root.optJSONArray("conflicts")
+        val warning = (0 until (conflicts?.length() ?: 0))
+            .mapNotNull { conflicts?.optJSONObject(it) }
+            .firstOrNull { it.optString("level") == "block" }?.optString("reason").orEmpty()
         val netObj = root.optJSONObject("net")
         val natObj = root.optJSONObject("nat")
         val nat = if (natObj != null && natObj.optString("nat_type").isNotBlank()) {
@@ -172,6 +190,18 @@ object RemoteClient {
             downBps = trafficObj?.optLong("down_bps", 0L) ?: 0L,
             pcIp = netObj?.optString("pc_ip").orEmpty(),
             suggestedNsIp = netObj?.optString("suggested_ns_ip").orEmpty(),
+            modern = modern,
+            udpConnections = console?.optInt("udp") ?: 0,
+            consoleSeen = console?.optBoolean("seen") == true,
+            healthSource = health?.optString("source").orEmpty(),
+            healthState = health?.optString("state").orEmpty(),
+            rtt = health?.optLong("rtt_ms") ?: 0L,
+            loss = health?.optDouble("loss_rate", 0.0) ?: 0.0,
+            jitter = health?.optLong("jitter_ms") ?: 0L,
+            locked = root.optBoolean("line_locked"),
+            warning = warning.ifBlank { root.optString("failover_note") },
+            downloadTag = if (root.optBoolean("split_download") && root.optString("scene_preset") != "global")
+                root.optString("download_tag") else "",
             nat = nat
         )
     }

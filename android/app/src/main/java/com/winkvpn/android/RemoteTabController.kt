@@ -188,10 +188,10 @@ internal class RemoteTabController(
                 views.remoteOfflineHint.text = "已发送 WOL 唤醒包，正在等待台式机上线…"
                 activity.toast("已发送 WOL 唤醒指令")
                 wakePollJob?.cancel()
-                wakePollJob = activity.lifecycleScope.launch {
+                wakePollJob = activity.lifecycleScope.launch wake@{
                     repeat(20) {
                         delay(1500)
-                        if (remoteOnline) return@launch
+                        if (remoteOnline) return@wake
                         pollOnce()
                     }
                 }
@@ -202,12 +202,15 @@ internal class RemoteTabController(
     }
 
     private fun renderState(st: RemoteStatus) {
+        val lite = st.mode == "download_proxy"
         val cur = st.nodes.firstOrNull { it.tag == st.selectedTag }
         if (cur != null) {
             views.remoteNodeRegion.text = regionCode(cur.region)
             views.remoteNodeName.text = cur.tag
             val meta = mutableListOf(cur.type.uppercase())
-            if (cur.supportsUdp) meta.add("UDP 联机")
+            if (lite) meta.add("HTTP 下载") else if (cur.supportsUdp) meta.add("UDP 候选")
+            if (!lite && st.downloadTag.isNotBlank()) meta.add("下载 " + st.downloadTag)
+            if (st.locked || st.udpConnections > 0) meta.add("已锁线")
             views.remoteNodeProto.text = meta.joinToString(" · ")
         } else {
             views.remoteNodeRegion.text = "--"
@@ -215,8 +218,13 @@ internal class RemoteTabController(
             views.remoteNodeProto.text = "请在下方节点列表中选择"
         }
 
-        val isConsoleOnly = st.mode != "global_rule"
-        views.remoteModeBtn.text = if (isConsoleOnly) "仅 Switch" else "全局"
+        views.remoteModeBtn.text = when (st.mode) {
+            "global_rule" -> "全局"
+            "download_proxy" -> "轻量下载"
+            else -> "主机网关"
+        }
+        views.remoteModeBtn.isEnabled = !st.running
+        views.remoteNatBtn.visibility = if (lite) View.GONE else View.VISIBLE
 
         if (st.running) {
             views.remoteBoostBtn.text = "加速运行中 · 点击停止"
@@ -229,27 +237,36 @@ internal class RemoteTabController(
         }
 
         val nat = st.nat
-        if (nat != null) {
-            views.remoteNatVal.text = nat.natType
-            views.remoteNatDetail.text = nat.detail.ifBlank { nat.label }
-            val natColor = when (nat.natType) {
-                "NAT A", "NAT B" -> P.NAT_GOOD
-                "NAT C", "NAT D" -> P.NAT_WARN
-                else -> P.NAT_BAD
-            }
-            views.remoteNatVal.setTextColor(Color.parseColor(natColor))
-        } else {
-            views.remoteNatVal.text = "未检测"
-            views.remoteNatVal.setTextColor(Color.parseColor(P.CABIN_TEXT))
-            views.remoteNatDetail.text = if (st.running) "点击右上「测 NAT」" else "开启加速后可检测"
+        val udpFailed = !lite && (nat?.supportsUdp == false ||
+            (st.healthSource == "stun" && st.healthState == "bad"))
+        val udpOK = !lite && !udpFailed && (nat?.supportsUdp == true ||
+            (st.healthSource == "stun" && st.rtt > 0L))
+        val summary = when {
+            lite -> "仅 HTTP"
+            udpFailed -> "UDP 未确认"
+            udpOK -> "UDP 响应"
+            else -> "待检测"
         }
-
+        views.remoteNatVal.text = summary
+        views.remoteNatVal.setTextColor(Color.parseColor(when {
+            udpFailed -> P.NAT_WARN
+            udpOK -> P.NAT_GOOD
+            else -> P.CABIN_TEXT
+        }))
+        views.remoteNatDetail.text = when {
+            st.warning.isNotBlank() -> st.warning
+            !st.running -> if (lite) "主机使用路由器网关，开启 HTTP 代理" else "实际 NAT 请在主机上测试"
+            lite -> if (st.consoleSeen) "已检测到主机代理连接" else "等待主机连接"
+            st.healthSource == "stun" -> "主机 UDP ${st.udpConnections} 条 · 探测丢失 ${st.loss}% · 抖动 ${st.jitter} ms"
+            else -> nat?.label ?: "点击右上角检测 UDP"
+        }
         val selDelay = cur?.let { remoteDelays[it.tag] }
         val delayStr = when {
-            selDelay != null && selDelay >= 0 -> "$selDelay ms"
-            selDelay == -1 -> "超时"
-            nat != null && nat.rttMs > 0 -> "${nat.rttMs} ms"
-            else -> "-- ms"
+            !st.running || udpFailed -> "—"
+            st.rtt > 0 -> (if (st.healthSource == "stun") "UDP " else "HTTP ") + "${st.rtt} ms"
+            nat != null && nat.rttMs > 0 -> "UDP ${nat.rttMs} ms"
+            selDelay != null && selDelay >= 0 -> "HTTP $selDelay ms"
+            else -> "—"
         }
         views.remoteLatencyVal.text = delayStr
         views.remoteDownVal.text = formatSpeed(st.downBps)
@@ -262,7 +279,7 @@ internal class RemoteTabController(
         } else {
             "READY"
         }
-        val natSummary = nat?.natType ?: if (st.running) "待测" else "未测"
+        val natSummary = if (st.modern && st.running && !st.consoleSeen) "等待接入" else summary
         views.remoteOrbital.setState(
             isActive = st.running,
             title = if (st.running) "已开启加速" else "网关待机",
@@ -323,9 +340,17 @@ internal class RemoteTabController(
         }
     }
 
-    private fun toggleBoost() {
+    private fun toggleBoost(confirmed: RemoteStatus? = null) {
         val st = remoteStatus ?: return
         if (isBusyAction) return
+        if (st.running && confirmed == null) {
+            AlertDialog.Builder(activity).setTitle("停止加速？")
+                .setMessage(if (st.mode == "download_proxy") "请关闭 Switch 代理，避免下载中断。" else "请先将 Switch 切回日常 Wi-Fi。")
+                .setPositiveButton("停止") { _, _ -> toggleBoost(st) }
+                .setNegativeButton("取消", null).show()
+            return
+        }
+        if (confirmed != null && (!st.running || st.startedAt != confirmed.startedAt)) return
         isBusyAction = true
         views.remoteBoostBtn.isEnabled = false
         val host = currentHost()
@@ -351,7 +376,16 @@ internal class RemoteTabController(
 
     private fun toggleMode() {
         val st = remoteStatus ?: return
-        val nextMode = if (st.mode == "global_rule") "console_only" else "global_rule"
+        if (st.running) return
+        val choices = if (st.modern) arrayOf("console_only", "download_proxy", "global_rule")
+            else arrayOf("console_only", "global_rule")
+        val labels = if (st.modern) arrayOf("主机网关", "轻量下载 · 仅 HTTP", "全局分流 · 含电脑")
+            else arrayOf("仅 Switch", "全局分流 · 含电脑")
+        AlertDialog.Builder(activity).setTitle("接入模式")
+            .setItems(labels) { _, i -> setMode(choices[i]) }.show()
+    }
+
+    private fun setMode(nextMode: String) {
         val host = currentHost()
         val port = currentPort()
         activity.lifecycleScope.launch {
@@ -359,12 +393,19 @@ internal class RemoteTabController(
             res.onSuccess {
                 remoteStatus = it
                 renderState(it)
-                activity.toast(if (nextMode == "console_only") "已切为仅 Switch 分流" else "已切为全局规则")
+                activity.toast(if (nextMode == "download_proxy") "请使用路由器网关并配置主机代理" else "请关闭主机代理，核对网关与 DNS")
             }.onFailure { activity.toast(it.message ?: "切换失败") }
         }
     }
 
-    private fun selectNode(tag: String) {
+    private fun selectNode(tag: String, confirmed: Boolean = false) {
+        if (remoteStatus?.running == true && !confirmed) {
+            AlertDialog.Builder(activity).setTitle("切换主线路？")
+                .setMessage("可能中断联机或下载。确认选择 $tag 吗？")
+                .setPositiveButton("切换") { _, _ -> selectNode(tag, true) }
+                .setNegativeButton("取消", null).show()
+            return
+        }
         val host = currentHost()
         val port = currentPort()
         activity.lifecycleScope.launch {
@@ -380,7 +421,7 @@ internal class RemoteTabController(
     private fun triggerNat() {
         val st = remoteStatus ?: return
         if (!st.running) {
-            activity.toast("请先开启加速后再测 NAT")
+            activity.toast("请先开启加速后再测 UDP")
             return
         }
         views.remoteNatBtn.isEnabled = false
@@ -390,12 +431,12 @@ internal class RemoteTabController(
         activity.lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) { runCatching { RemoteClient.testNat(host, port) } }
             views.remoteNatBtn.isEnabled = true
-            views.remoteNatBtn.text = "测 NAT"
+            views.remoteNatBtn.text = "测 UDP"
             res.onSuccess {
                 remoteStatus = it
                 renderState(it)
-                activity.toast("NAT 检测完成：${it.nat?.natType ?: "未知"}")
-            }.onFailure { activity.toast(it.message ?: "测 NAT 失败") }
+                activity.toast(if (it.nat?.supportsUdp == true) "已收到 UDP 响应" else "未确认 UDP 可用")
+            }.onFailure { activity.toast(it.message ?: "测 UDP 失败") }
         }
     }
 
@@ -420,8 +461,8 @@ internal class RemoteTabController(
                 renderNodes()
             }
             views.remoteTestSpeedBtn.isEnabled = true
-            views.remoteTestSpeedBtn.text = "测速"
-            activity.toast("已完成 ${targets.size} 个节点测速")
+            views.remoteTestSpeedBtn.text = "测 HTTP"
+            activity.toast("已完成 ${targets.size} 个节点的 HTTP 延迟检测")
         }
     }
 

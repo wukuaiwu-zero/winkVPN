@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"runtime"
@@ -11,6 +12,8 @@ import (
 
 // Manager provides non-Windows LAN inspection and stubbed gateway lifecycle for macOS/Linux dev mode.
 type Manager struct{}
+
+func inspectRouting(*LinkStatus, int, bool) {}
 
 func NewManager() *Manager {
 	return &Manager{}
@@ -86,4 +89,12 @@ func SetAutoStart(enabled bool) error {
 
 func PowerControl(action string) error {
 	return fmt.Errorf("仅支持在 Windows 上执行电源控制")
+}
+
+// Recover is a no-op on hosts without Windows gateway state.
+func (m *Manager) Recover(dir, core string) string { return "" }
+
+// Firewall is unavailable outside Windows.
+func (m *Manager) Firewall(context.Context, int, int, bool, bool, bool) (int, error) {
+	return 0, fmt.Errorf("仅 Windows 支持")
 }

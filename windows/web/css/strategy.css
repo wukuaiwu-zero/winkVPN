@@ -1,0 +1,139 @@
+.strategy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 14px 0 0;
+  font-size: 13px;
+}
+.strategy button {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  max-width: 100%;
+}
+.strategy button.primary {
+  color: var(--accent);
+  margin-left: auto;
+}
+.strategy label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.strategy select {
+  width: min(190px, 50vw);
+  padding: 6px 8px;
+}
+#gateway select {
+  max-width: 67%;
+  min-width: 0;
+}
+#strategyName {
+  font-weight: 600;
+}
+#favoriteLine {
+  color: var(--accent);
+}
+@media (max-width: 500px) {
+  .strategy {
+    gap: 6px;
+    font-size: 12px;
+  }
+  .strategy button {
+    padding: 6px;
+  }
+  #liveLabel {
+    order: 1;
+    flex-basis: 100%;
+  }
+  #liveDownload {
+    width: 70%;
+  }
+}
+#pulseStrip {
+  display: grid;
+  grid-template-columns: repeat(4, auto) minmax(100px, 1fr) auto;
+  align-items: center;
+  gap: 10px clamp(15px, 3vw, 44px);
+  padding: 12px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin-top: 10px;
+  background: var(--panel);
+}
+#pulseStrip small,
+#pulseStrip strong {
+  display: block;
+}
+#pulseStrip small {
+  color: var(--muted);
+  font-size: 12px;
+}
+#pulseStrip svg {
+  width: 100%;
+  height: 36px;
+  min-width: 0;
+}
+#pulseStrip path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+#pulseStrip #lossPath {
+  stroke: var(--danger);
+  stroke-width: 1.4;
+}
+@media (max-width: 760px) {
+  #pulseStrip {
+    grid-template-columns: 1.3fr 1fr 1fr 1fr;
+    padding: 10px;
+    gap: 8px;
+    font-size: 12px;
+  }
+  #pulseStrip small {
+    font-size: 11px;
+  }
+  #pulseStrip svg,
+  #lockNote {
+    grid-column: span 2;
+  }
+  #lockNote {
+    text-align: right;
+  }
+}
+#ranking section,
+#sessions section {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+#ranking section:first-child strong {
+  color: var(--accent);
+}
+#liveSummary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px;
+  text-align: left;
+  font-size: 13px;
+}
+#liveSummary dd {
+  text-align: right;
+}
+#liveSummary dt {
+  color: var(--muted);
+}
+.strategy select {
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#notice.info {
+  color: var(--dim);
+  border-left: 3px solid var(--accent);
+}

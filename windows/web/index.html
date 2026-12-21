@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f5f6fb">
-  <title>WinkVPN · Switch 加速</title>
+  <title>WinkVPN 3.0 · Switch 加速</title>
   <link rel="icon" href="/favicon.ico">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/css/themes.css">
@@ -20,29 +20,41 @@
   <script src="/js/core.js"></script>
   <script defer src="/qr.js"></script>
   <script defer src="/js/visuals.js"></script>
+  <script defer src="/js/link.js"></script>
   <script defer src="/js/render.js"></script>
+  <link rel="stylesheet" href="/css/strategy.css">
+  <script defer src="/js/strategy.js"></script>
   <script defer src="/js/actions.js"></script>
 </head>
 <body>
 <header>
   <div class="wrap bar">
     <h1><svg width="33" height="32" viewBox="0 0 32 30" fill="none" aria-hidden="true"><path d="M3 6l5.8 18L16 10l5.8 14L29 6" stroke="currentColor" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="21" cy="5.8" r="2.8" fill="var(--right)"/></svg>WinkVPN</h1>
+    <small class="version">3.0</small>
     <span id="host">正在连接</span>
     <button data-open="remote" class="local" aria-label="手机遥控"><i data-icon="phone"></i><span>手机遥控</span></button>
-    <button data-open="guide" aria-label="配网教程"><i data-icon="book"></i><span>配网教程</span></button>
+    <button data-open="diagnosis" aria-label="连接诊断"><i data-icon="pulse"></i><span>连接诊断</span></button>
     <button data-open="themes" aria-label="切换主题"><i data-icon="palette"></i><span>主题</span></button>
     <button data-open="settings" aria-label="设置"><i data-icon="settings"></i></button>
   </div>
 </header>
 <main class="wrap">
-  <nav aria-label="使用场景">
-    <button data-scene="download" aria-pressed="true"><i data-icon="download"></i>下载与更新</button>
-    <button data-scene="game" aria-pressed="false"><i data-icon="game"></i>游戏联机</button>
-    <button class="diagnose" data-open="diagnosis"><i data-icon="pulse"></i>连接诊断</button>
-  </nav>
   <div id="notice" role="status" hidden></div>
   <div class="dashboard">
   <section class="hero">
+    <svg class="signal" viewBox="0 0 710 240" fill="none" aria-hidden="true" preserveAspectRatio="xMaxYMid slice">
+      <defs>
+        <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r=".85" fill="currentColor" opacity=".24"/></pattern>
+        <path id="wave" d="M110 236C230 226 296 183 384 100S544 20 716 115"/>
+      </defs>
+      <rect x="300" width="410" height="240" fill="url(#dots)"/>
+      <g stroke="currentColor" stroke-width=".8" opacity=".24">
+        <use href="#wave"/><use href="#wave" y="9"/><use href="#wave" y="18"/><use href="#wave" y="27"/>
+        <use href="#wave" y="36"/><use href="#wave" y="45"/><use href="#wave" y="54"/><use href="#wave" y="63"/>
+        <circle cx="538" cy="119" r="143"/><circle cx="538" cy="119" r="183"/>
+      </g>
+      <g fill="currentColor"><circle cx="369" cy="49" r="3.5"/><circle cx="676" cy="81" r="3"/><circle cx="393" cy="230" r="2.6"/></g>
+    </svg>
     <svg class="art" viewBox="0 0 440 252" fill="none" aria-hidden="true">
           <defs>
             <linearGradient id="sky" x1="0" y1="0" x2=".22" y2="1"><stop stop-color="#464bcc"/><stop offset=".45" stop-color="#a29afa"/><stop offset="1" stop-color="#ffcfb5"/></linearGradient>
@@ -53,11 +65,13 @@
             <g id="key"><circle r="5.2" cy="1" fill="#101122"/><circle r="4.7" fill="url(#shell)" stroke="#6b6b82" stroke-width=".7"/></g>
             <g id="pad"><use href="#key" x="-11"/><use href="#key" x="11"/><use href="#key" y="-11"/><use href="#key" y="11"/></g>
           </defs>
-          <circle cx="236" cy="127" r="185" stroke="#fff" opacity=".13"/>
-          <circle cx="236" cy="127" r="155" fill="#fff" opacity=".065"/>
+          <linearGradient id="joyL" x1="0" y1="0" x2=".5" y2="1"><stop stop-color="var(--left)"/><stop offset="1" stop-color="var(--left)" stop-opacity=".58"/></linearGradient>
+          <linearGradient id="joyR" x1="0" y1="0" x2=".5" y2="1"><stop stop-color="var(--right)"/><stop offset="1" stop-color="var(--right)" stop-opacity=".65"/></linearGradient>
           <g transform="translate(47 55) rotate(-8 174 74)" style="filter:drop-shadow(1px 17px 12px #07084266)">
             <rect y="5" width="348" height="148" rx="37" fill="#111426"/>
             <rect width="348" height="148" rx="37" fill="url(#side)" stroke="#999bb5" stroke-width="1.3"/>
+            <path d="M48 0H37Q0 0 0 37V111Q0 148 37 148H48Z" fill="url(#joyL)"/>
+            <path d="M300 0H311Q348 0 348 37V111Q348 148 311 148H300Z" fill="url(#joyR)"/>
             <rect x="49" width="250" height="148" rx="3" fill="#10111b" stroke="#6e7189"/>
             <path d="M48 6v136" stroke="var(--left)" stroke-width="3"/>
             <path d="M300 6v136" stroke="var(--right)" stroke-width="3"/>
@@ -134,27 +148,64 @@
           </g>
         </svg>
     <div class="copy">
-      <div id="device">Nintendo Switch 2</div>
+      <div class="modes" role="group" aria-label="接入模式">
+        <button data-engine="console_only" aria-pressed="true"><i data-icon="game"></i><span id="gatewayLabel">主机网关</span></button>
+        <button data-engine="download_proxy" aria-pressed="false"><i data-icon="download"></i>轻量下载</button>
+      </div>
       <h2 id="headline" aria-live="polite">正在连接</h2>
       <p id="subtitle"></p>
-      <button id="boost" disabled><i data-icon="power"></i><span>开启加速</span></button>
+      <div class="startRow"><button id="boost" disabled><i data-icon="power"></i><span>开启加速</span></button><span id="elapsed"></span></div>
     </div>
   </section>
   <section class="setup">
-    <div class="setup-title"><h3>Switch 配网</h3><button data-open="guide">教程 <i data-icon="arrow"></i></button></div>
-    <dl id="quickNetwork"></dl>
+    <div class="setup-title"><h3 id="setupTitle">Switch 配网</h3><button id="editAddress" hidden>修改 IP</button><button data-open="guide">配网教程 <i data-icon="arrow"></i></button></div>
+    <dl id="quickNetwork"></dl><dl id="liveSummary" hidden></dl>
     <p id="nextStep"></p>
   </section>
   </div>
+  <section class="telemetry" aria-label="实时连接状态">
+    <button data-open="diagnosis"><i data-icon="pc"></i><span><small id="serviceLabel">电脑网关</small><strong id="pcState">—</strong></span></button>
+    <button data-open="guide"><i data-icon="game"></i><span><small>Switch 接入</small><strong id="consoleState">—</strong></span></button>
+    <button id="routeCheck"><i data-icon="pulse"></i><span><small>线路检测</small><strong id="nodeState">—</strong></span></button>
+    <button data-open="diagnosis" class="graph" aria-label="查看最近一分钟主机流量">
+      <span><small>主机下载</small><strong id="downRate">—</strong></span>
+      <span><small>主机上传</small><strong id="upRate">—</strong></span>
+      <svg viewBox="0 0 132 39" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 6H132M0 21H132M0 37H132" stroke="var(--line)" stroke-dasharray="3 3"/>
+        <path id="downGraph"/><path id="upGraph"/>
+      </svg>
+    </button>
+  </section>
+  <section id="pulseStrip" hidden aria-label="实时探测">
+    <span><small id="probeKind">UDP 探测</small><strong id="rtt"></strong></span>
+    <span><small>平均往返</small><strong id="meanRTT"></strong></span>
+    <span><small>抖动</small><strong id="jitter"></strong></span>
+    <span><small>探测丢失</small><strong id="loss"></strong></span>
+    <svg viewBox="0 0 180 36" preserveAspectRatio="none" aria-label="最近 60 次探测延迟与丢失比例">
+      <path id="latencyPath"/><path id="lossPath"/>
+    </svg>
+    <small id="lockNote"></small>
+  </section>
+  <section class="strategy" aria-label="线路策略">
+    <button data-open="settings" id="strategyName"></button>
+    <button id="favoriteLine" aria-label="收藏当前线路"></button>
+    <label id="liveLabel" hidden>下载线路<select id="liveDownload"></select></label>
+    <button id="smart" class="primary" hidden>智能推荐</button>
+    <button data-open="reports" id="historyBtn" hidden>加速记录</button>
+  </section>
   <section class="panel">
     <div class="tools">
       <h3 id="listTitle">常用线路</h3><small id="count"></small>
       <button id="expand" aria-expanded="false" aria-controls="nodes">更多线路</button>
+      <div class="filters" role="group" aria-label="线路用途">
+        <button data-scene="download" aria-pressed="true">下载</button>
+        <button data-scene="game" aria-pressed="false">联机</button>
+      </div>
       <label class="search" hidden><i data-icon="search"></i><input type="search" id="search" placeholder="地区或协议" aria-label="搜索线路或协议"></label>
       <button id="batch" hidden><i data-icon="refresh"></i><span>批量测延迟</span></button>
     </div>
     <div class="columns">
-      <button data-sort="default">线路名称</button><span>协议</span>
+      <button data-sort="default">线路名称</button><span id="lineMeta">地区</span>
       <button data-sort="quality"></button><button data-sort="delay"></button>
       <span class="useLabel">用途</span><span class="chooseLabel">选择线路</span>
     </div>
@@ -164,16 +215,18 @@
   <footer><span id="hint"></span><button data-open="settings">管理订阅 <i data-icon="arrow"></i></button></footer>
 </main>
 <dialog id="guide">
-  <h3>Switch 2 配网教程</h3>
-  <h4>01　留一条日常直连 Wi-Fi</h4>
+  <h3>Switch 配网教程</h3>
+  <h4>01　确认设备和 IP</h4>
+  <p>在主机「互联网」中查看当前 IP 和 MAC，再点首页「修改 IP」查找局域网设备或手动填写。</p>
   <p>电脑接网线，主机与电脑连同一路由器。建议保留 2.4 GHz 自动获取 IP 和 DNS，选另一个名称的 5 GHz 网络专门加速。</p>
-  <h4>02　开启加速，填写主机网络设置</h4>
-  <p>在主机「设置 → 互联网 → 互联网设置」选中 5 GHz 网络，进入「更改设置」。IP 地址与 DNS 改为手动，代理服务器关闭。</p>
+  <h4>02　选择用途并配网</h4>
+  <p>只在 eShop 下载可先试轻量下载。需要 UDP 联机或自动分流时，选择主机网关。切换模式后记得同步修改主机的配网设置。</p>
+  <p id="guideMode"></p>
   <dl id="network"></dl>
   <p id="dnsNote"></p>
   <p>建议在路由器预留主机与电脑地址。建议 IP 未检测占用，如已分配给其他设备，请在设置中更换并同步到主机。</p>
-  <h4>03　测试连接，再开始下载</h4>
-  <p>主机测试连接通过后，打开日区 eShop 下载或更新。结束后先切回日常 Wi-Fi，再停加速或关电脑。若无法连接，检查访客隔离、IP 冲突和其他代理的 TUN 模式。</p>
+  <h4>03　测试连接，验证下载或进房</h4>
+  <p id="guideTest"></p>
   <button data-open="settings" class="primary">打开设置</button>
 </dialog>
 <dialog id="themes">
@@ -182,7 +235,7 @@
   <p>主题保存在当前浏览器，电脑和手机可以分别设置。</p>
 </dialog>
 <dialog id="settings">
-  <h3>设置 <small>v1.4.0</small></h3>
+  <h3>设置 <small>v3.0.0</small></h3>
   <div class="local">
     <h4>订阅</h4><p id="source"></p>
     <form id="subscription">
@@ -192,8 +245,25 @@
   </div>
   <h4>网关设置</h4>
   <form id="gateway">
-    <label>分流模式<select id="mode"><option value="console_only">仅加速主机</option><option value="global_rule">全局分流（含电脑）</option></select></label>
+    <label>接入模式<select id="mode"><option value="console_only">主机网关 · 仅加速主机</option><option value="download_proxy">轻量下载 · HTTP 代理</option><option value="global_rule">全局分流（含电脑）</option></select></label>
     <label>主机 IPv4<input id="ip" autocomplete="off"></label>
+    <div class="local">
+      <button type="button" id="discover"><i data-icon="refresh"></i>查找局域网设备</button>
+      <div id="devices"></div>
+    </div>
+    <label>使用场景<select id="game">
+      <option value="">通用</option><option value="eshop">eShop 下载</option><option value="update">游戏更新</option>
+      <option value="hunter">怪物猎人 · 崛起 / 曙光</option><option value="dance">舞力全开</option><option value="kart">马力欧卡丁车</option><option value="play">其他联机</option>
+    </select></label>
+    <div id="routing">
+      <label>分流策略<select id="preset"><option value="balanced">均衡</option><option value="eshop_fast">下载优先</option><option value="p2p_strict">严格联机</option><option value="global">全部走主线路</option></select></label>
+      <label>下载与联机分流<input type="checkbox" id="split"></label>
+      <label id="downloadLabel">下载线路<select id="downloadTag"></select></label>
+      <p id="splitNote"></p>
+      <label>异常时自动切换备选<input type="checkbox" id="autoFailover"></label>
+      <p>连续三次 UDP 异常时，仅选择近十分钟实测稳定的同地区备选。游戏预设、严格联机、主机 UDP 活跃或手动切线后保持原线。</p>
+    </div>
+    <p id="gameNote"></p>
     <p id="modeNote"></p>
     <button class="primary">保存网关设置</button>
   </form>
@@ -219,14 +289,34 @@
 </dialog>
 <dialog id="diagnosis">
   <h3>连接诊断</h3>
-  <dl id="health"></dl>
-  <button class="primary" id="probe">检测当前线路 UDP</button>
+  <p id="advice"></p>
+  <div id="conflicts"></div>
+  <ol id="checks"></ol>
+  <div class="local">
+    <button id="diagnose">检查 DNS 和防火墙</button>
+    <div id="diagResults"></div>
+    <button id="repair" hidden>补充专用网络防火墙规则</button>
+  </div>
+  <button class="primary" id="httpProbe">检测线路延迟</button>
+  <button id="probe">检测当前线路 UDP</button>
   <p id="result"></p>
-  <p>STUN 只检测当前节点的 UDP 响应，实际 NAT 类型以主机「测试连接」为准。《怪物猎人 崛起 / 曙光》请再测试进房和完成任务。联机中不会自动换线。</p>
+  <h4>本次运行</h4>
+  <dl id="health"></dl>
+  <div id="udpHelp">
+  <p>STUN 只检测当前节点的 UDP 响应，实际 NAT 类型以主机「测试连接」为准。《怪物猎人 崛起 / 曙光》请再测试进房和完成任务。使用联机预设可锁定线路。</p>
   <h4>登录或加载卡住？</h4>
   <p>先检查主机时间与网络测试，再换一条能响应 UDP 的线路重开游戏。《舞力全开》可分开检查育碧登录和歌曲播放。</p>
+  </div>
   <button data-open="guide">检查配网参数</button>
   <button class="local" data-open="logs">运行日志</button>
+</dialog>
+<dialog id="recommend">
+  <h3>智能推荐</h3><p id="explain"></p><div id="ranking"></div>
+  <button class="primary" id="applyBest" hidden>使用推荐线路</button>
+</dialog>
+<dialog id="reports">
+  <h3>加速记录</h3><p>最近 20 次，下载均速按有下载增量的采样时间计算。探测数据取该线路最后十个样本，实际游戏体验请在主机确认。</p>
+  <div id="sessions"></div>
 </dialog>
 <dialog id="logs"><h3>运行日志</h3><pre id="lines"></pre><button id="refreshLogs">刷新日志</button><button id="copyLogs">复制日志</button></dialog>
 <div id="toast" role="status" hidden></div>

@@ -24,6 +24,22 @@ import (
 func (c *Controller) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/remote", c.remoteAccess)
+	mux.HandleFunc("POST /api/diagnosis/check", c.diagnostics)
+	mux.HandleFunc("POST /api/diagnosis/firewall", c.diagnostics)
+	mux.HandleFunc("GET /api/lan/devices", func(w http.ResponseWriter, r *http.Request) {
+		info, err := c.gateway.InspectLAN()
+		if err != nil {
+			writeErr(w, 400, "请先连接电脑局域网")
+			return
+		}
+		st := c.store.Get()
+		devices, err := gateway.Devices(info, st.CustomSwitchIP, st.ConsoleMAC)
+		if err != nil {
+			writeErr(w, 503, "暂时无法读取设备记录，请手动填写 IP")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"devices": devices})
+	})
 
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -70,9 +86,18 @@ func (c *Controller) Handler() http.Handler {
 			return
 		}
 		if err := c.store.Update(func(s *storage.Settings) {
+			if s.SubURL != strings.TrimSpace(body.SubURL) {
+				s.Sessions = nil
+				s.Favorites = nil
+			}
 			s.SubURL = strings.TrimSpace(body.SubURL)
 			s.SubFormat = res.Format
 			s.Nodes = res.Nodes
+			if !hasTag(res.Nodes, s.DownloadTag) {
+				s.DownloadTag = ""
+				s.SplitDownload = false
+			}
+			s.Favorites = slices.DeleteFunc(s.Favorites, func(tag string) bool { return !hasTag(res.Nodes, tag) })
 			s.LastUpdated = storage.NowTimestamp()
 			if !hasTag(res.Nodes, s.SelectedTag) {
 				s.SelectedTag = pickPreferredNode(res.Nodes)
@@ -81,9 +106,13 @@ func (c *Controller) Handler() http.Handler {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		c.mu.Lock()
+		c.candidates = nil
+		c.mu.Unlock()
 		writeJSON(w, http.StatusOK, c.Status())
 	})
 
+	mux.HandleFunc("POST /api/node/smart-select", c.smartSelect)
 	mux.HandleFunc("/api/boost/start", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -114,18 +143,21 @@ func (c *Controller) Handler() http.Handler {
 			return
 		}
 		var body struct {
-			Tag string `json:"tag"`
+			Tag      string `json:"tag"`
+			Download bool   `json:"download"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Tag) == "" {
 			writeErr(w, http.StatusBadRequest, "节点名称不能为空")
 			return
 		}
-		if err := c.selectNode(r.Context(), body.Tag); err != nil {
+		if err := c.selectPath(r.Context(), body.Tag, body.Download); err != nil {
 			writeErr(w, 400, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, c.Status())
 	})
+
+	mux.HandleFunc("POST /api/node/preflight", c.preflight)
 
 	mux.HandleFunc("/api/node/test-delay", func(w http.ResponseWriter, r *http.Request) {
 		tag := r.URL.Query().Get("tag")
@@ -153,6 +185,10 @@ func (c *Controller) Handler() http.Handler {
 			return
 		}
 		st := c.store.Get()
+		if st.Mode == config.ModeDownload {
+			writeErr(w, 409, "轻量下载只处理 HTTP 代理请求。检测 UDP 请切到主机网关。")
+			return
+		}
 		session := c.runner.Done()
 		saveProbe := func(nat stun.NATResult) {
 			c.ops.Lock()
@@ -208,8 +244,15 @@ func (c *Controller) Handler() http.Handler {
 			return
 		}
 		var body struct {
-			Mode           string  `json:"mode"`
-			CustomSwitchIP *string `json:"custom_switch_ip"`
+			Mode           string    `json:"mode"`
+			CustomSwitchIP *string   `json:"custom_switch_ip"`
+			ConsoleMAC     string    `json:"console_mac"`
+			DownloadTag    *string   `json:"download_tag"`
+			SplitDownload  *bool     `json:"split_download"`
+			ScenePreset    *string   `json:"scene_preset"`
+			AutoFailover   *bool     `json:"auto_failover"`
+			Game           *string   `json:"game"`
+			Favorites      *[]string `json:"favorites"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeErr(w, http.StatusBadRequest, "参数格式错误")
@@ -221,23 +264,80 @@ func (c *Controller) Handler() http.Handler {
 			writeErr(w, 409, "请先停止加速再修改网关设置")
 			return
 		}
-		if body.Mode != "" && body.Mode != config.ModeConsoleOnly && body.Mode != config.ModeGlobalRule {
+		if body.Mode != "" && body.Mode != config.ModeConsoleOnly && body.Mode != config.ModeGlobalRule && body.Mode != config.ModeDownload {
 			writeErr(w, 400, "未知分流模式")
+			return
+		}
+		st := c.store.Get()
+		if body.DownloadTag != nil && *body.DownloadTag != "" && !hasTag(st.Nodes, *body.DownloadTag) {
+			writeErr(w, 400, "下载节点已失效")
+			return
+		}
+		if body.ScenePreset != nil && !slices.Contains([]string{"balanced", "eshop_fast", "p2p_strict", "global"}, *body.ScenePreset) {
+			writeErr(w, 400, "未知场景")
+			return
+		}
+		if body.Game != nil && !slices.Contains([]string{"", "eshop", "update", "hunter", "dance", "kart", "play"}, *body.Game) {
+			writeErr(w, 400, "未知游戏档案")
+			return
+		}
+		if body.Favorites != nil {
+			if len(*body.Favorites) > len(st.Nodes) {
+				writeErr(w, 400, "收藏过多")
+				return
+			}
+			for _, tag := range *body.Favorites {
+				if !hasTag(st.Nodes, tag) {
+					writeErr(w, 400, "请选择已有线路")
+					return
+				}
+			}
+		}
+		if body.ConsoleMAC != "" && (!isLoopbackClient(r.RemoteAddr) || body.CustomSwitchIP == nil) {
+			writeErr(w, 403, "请在电脑上确认主机")
 			return
 		}
 		if body.CustomSwitchIP != nil {
 			*body.CustomSwitchIP = strings.TrimSpace(*body.CustomSwitchIP)
 			info, _ := c.gateway.InspectLAN()
+			if body.ConsoleMAC != "" {
+				devices, _ := gateway.Devices(info, "", "")
+				if !slices.ContainsFunc(devices, func(d gateway.Device) bool { return d.IP == *body.CustomSwitchIP && d.MAC == body.ConsoleMAC }) {
+					writeErr(w, 409, "设备记录已变化，请刷新后重新确认")
+					return
+				}
+			}
 			if *body.CustomSwitchIP != "" && !gateway.ValidSwitchIP(*body.CustomSwitchIP, info) {
 				writeErr(w, 400, "请填写同一网段中可用的主机 IPv4 地址")
 				return
 			}
 		}
 		if err := c.store.Update(func(s *storage.Settings) {
+			if body.DownloadTag != nil {
+				s.DownloadTag = *body.DownloadTag
+			}
+			if body.SplitDownload != nil {
+				s.SplitDownload = *body.SplitDownload
+			}
+			if body.ScenePreset != nil {
+				s.ScenePreset = *body.ScenePreset
+			}
+			if body.Game != nil {
+				s.Game = *body.Game
+			}
+			if body.AutoFailover != nil {
+				s.AutoFailover = *body.AutoFailover
+			}
+			if body.Favorites != nil {
+				s.Favorites = *body.Favorites
+			}
 			if body.Mode != "" {
 				s.Mode = body.Mode
 			}
 			if body.CustomSwitchIP != nil {
+				if body.ConsoleMAC != "" || s.CustomSwitchIP != *body.CustomSwitchIP {
+					s.ConsoleMAC = body.ConsoleMAC
+				}
 				s.CustomSwitchIP = *body.CustomSwitchIP
 			}
 		}); err != nil {
@@ -471,7 +571,7 @@ func (c *Controller) authorize(next http.Handler) http.Handler {
 		}
 		if !isLoopbackClient(r.RemoteAddr) {
 			switch r.URL.Path {
-			case "/api/status", "/api/boost/start", "/api/boost/stop", "/api/node/select", "/api/node/test-delay", "/api/node/test-nat", "/api/settings", "/api/power":
+			case "/api/status", "/api/node/smart-select", "/api/boost/start", "/api/boost/stop", "/api/node/select", "/api/node/test-delay", "/api/node/test-nat", "/api/settings", "/api/power":
 			default:
 				writeErr(w, 403, "请在电脑端操作")
 				return

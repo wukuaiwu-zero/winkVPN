@@ -2,22 +2,21 @@
   .bar {
     height: 52px;
   }
-  nav {
-    margin: 6px 0;
-  }
   .copy {
     padding-block: 14px;
   }
+  .startRow {
+    margin-top: 12px;
+  }
   h2 {
     font-size: 31px;
-    margin: 3px 0;
+    margin: 9px 0 3px;
   }
   .art {
     max-width: 315px;
     right: 7%;
   }
   #boost {
-    margin-top: 10px;
     min-height: 40px;
   }
   .panel {
@@ -60,34 +59,18 @@
   h1 svg {
     width: 27px;
   }
-  nav {
-    margin: 7px 0 10px;
-    gap: 14px;
-  }
-  nav button {
-    font-size: 14px;
-    gap: 5px;
-  }
-  nav .diagnose {
-    font-size: 12px;
-  }
   .copy {
     padding: 19px;
     max-width: none;
   }
-  #device {
-    font-size: 11px;
-    letter-spacing: 0;
-  }
   h2 {
     font-size: clamp(21px, 5.7vw, 28px);
-    margin: 8px 0 14px;
+    margin: 12px 0 6px;
   }
   #subtitle {
     font-size: 12px;
   }
   #boost {
-    margin-top: 13px;
     width: 100%;
     min-height: 44px;
   }
@@ -170,7 +153,6 @@
 }
 @media (max-width: 389px) {
   #count,
-  nav svg.icon,
   .swatch::before,
   .swatch::after {
     display: none;
@@ -181,16 +163,10 @@
   .copy {
     padding: 15px;
   }
-  #device {
-    font-size: 10px;
-  }
   .art {
     width: 43%;
   }
   h2 {
     font-size: 19px;
-  }
-  nav {
-    gap: 9px;
   }
 }

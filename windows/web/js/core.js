@@ -8,6 +8,7 @@ const remote =
 root.toggleAttribute('data-remote', remote);
 
 const themes = {
+  tide: '深海薄荷',
   system: '跟随系统',
   silver: '晨雾白',
   quantum: '午夜黑',
@@ -40,7 +41,7 @@ function setTheme(value, save = false) {
     .getPropertyValue('--bg')
     .trim();
 }
-setTheme(theme);
+setTheme(theme || 'tide');
 systemDark.addEventListener('change', () => setTheme(theme));
 
 let statusData = null,

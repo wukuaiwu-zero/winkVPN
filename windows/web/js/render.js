@@ -1,7 +1,7 @@
 'use strict';
-const sortButton = field => document.querySelector('[data-sort="' + field + '"]');
+const sortButton = (field) => document.querySelector('[data-sort="' + field + '"]');
 function selected() {
-  return statusData?.nodes?.find(n => n.tag === statusData.selected_tag);
+  return statusData?.nodes?.find((n) => n.tag === statusData.selected_tag);
 }
 function quality(tag) {
   return scene === 'game' ? measurements.get(tag)?.spread : statusData.console?.peaks?.[tag];
@@ -9,14 +9,19 @@ function quality(tag) {
 // One per region first. Do not treat protocol support as a successful UDP probe.
 function shortlist(nodes, selectedTag) {
   const priority = ['日本', '香港', '新加坡', '台湾', '韩国'];
-  const rank = n => {
+  const rank = (n) => {
     const i = priority.indexOf(n.region);
     return i < 0 ? priority.length : i;
   };
-  const eligible = nodes.filter(n => n.supports_udp);
-  const pool = (eligible.length ? eligible : nodes.slice()).sort((a,b) => rank(a) - rank(b));
-  const picked = new Set(nodes.filter(n => n.tag === selectedTag));
-  const areas = new Set([...picked].map(n => n.region));
+  const eligible = nodes.filter((n) => n.supports_udp);
+  const pool = (scene === 'game' && eligible.length ? eligible : nodes.slice()).sort(
+    (a, b) => rank(a) - rank(b),
+  );
+  const picked = new Set(nodes.filter((n) => n.tag === selectedTag));
+  for (const n of nodes) if (statusData?.favorites?.includes(n.tag)) picked.add(n);
+  const best = pastBest(scene);
+  if (best) for (const n of nodes) if (n.tag === best) picked.add(n);
+  const areas = new Set([...picked].map((n) => n.region));
   for (const n of pool) {
     if (areas.has(n.region)) continue;
     picked.add(n);
@@ -25,16 +30,18 @@ function shortlist(nodes, selectedTag) {
   return [...new Set([...picked, ...pool])].slice(0, 4);
 }
 function sceneNodes() {
-  return (statusData?.nodes || []).filter(n => scene === 'download' || n.supports_udp);
+  return (statusData?.nodes || []).filter((n) => scene === 'download' || n.supports_udp);
 }
 function filteredNodes() {
   const term = $('search').value.trim().toLowerCase();
   const candidates = sceneNodes();
   const rows = expanded
-    ? candidates.filter(n => [n.tag, n.region, n.type, regions[n.region]].some(v => v?.toLowerCase().includes(term)))
+    ? candidates.filter((n) =>
+        [n.tag, n.region, n.type, regions[n.region]].some((v) => v?.toLowerCase().includes(term)),
+      )
     : shortlist(candidates, statusData?.selected_tag);
   if (sortBy === 'default') return rows;
-  const metric = n => (sortBy === 'quality' ? quality(n.tag) : measurements.get(n.tag)?.delay);
+  const metric = (n) => (sortBy === 'quality' ? quality(n.tag) : measurements.get(n.tag)?.delay);
   const desc = (sortBy === 'quality' && scene === 'download') !== reversed;
   return rows.sort((a, b) => {
     const x = metric(a),
@@ -72,6 +79,7 @@ function renderNodes() {
   const panel = list.closest('.panel');
   panel.classList.toggle('idle', !s?.running);
   panel.classList.toggle('expanded', expanded);
+  panel.classList.toggle('lite', isDownload(s));
   $('listTitle').textContent = expanded ? (game ? '联机线路' : '全部线路') : '常用线路';
   $('expand').hidden = !expanded && rows.length === total;
   $('expand').setAttribute('aria-expanded', expanded);
@@ -79,7 +87,8 @@ function renderNodes() {
   $('search').parentElement.hidden = !expanded;
   $('batch').hidden = !s?.running;
   $('count').textContent = rows.length + ' 条';
-  const qualityLabel = game ? '延迟波动' : '本次峰值';
+  $('lineMeta').textContent = expanded ? '协议' : '地区';
+  const qualityLabel = game ? 'HTTP 波动' : '本次峰值';
   for (const field of ['quality', 'delay']) {
     const sort = sortButton(field);
     const active = sortBy === field;
@@ -91,7 +100,7 @@ function renderNodes() {
   $('batch').disabled = (!batch && !rows.length) || offline || busy;
   $('batch').querySelector('span').textContent = batch
     ? '取消 ' + batch.done + '/' + batch.total
-    : '批量测延迟';
+    : '批量测 HTTP';
   $('empty').hidden = !!rows.length;
   if (!rows.length) {
     $('empty').textContent = !s?.nodes?.length
@@ -105,12 +114,21 @@ function renderNodes() {
   }
   // Reuse rows so regular status polls preserve scroll position and keyboard focus.
   const visible = new Set();
+  const best = pastBest(scene);
   rows.forEach((node, index) => {
     const tag = node.tag;
     if (!rowCache.has(tag)) rowCache.set(tag, makeRow(node));
     const row = rowCache.get(tag);
     visible.add(row);
-    const [pick, , metric, delay, , choose] = row.children;
+    const [pick, meta, metric, delay, usage, choose] = row.children;
+    const region = (s.favorites?.includes(tag) ? '★ ' : '') + (node.region || '其他');
+    meta.textContent = expanded ? node.type.toUpperCase() : region;
+    pick.querySelector('.name').dataset.type = meta.textContent;
+    usage.textContent = isDownload(s) ? 'HTTP 下载' : node.supports_udp ? '下载与联机' : '仅下载';
+    if (tag === best) {
+      usage.textContent = '历史优选';
+      if (s.running && !expanded) meta.textContent = '历史优选';
+    } else if (s.favorites?.includes(tag)) usage.textContent = '★ 收藏';
     const active = tag === s.selected_tag;
     row.classList.toggle('active', active);
     pick.setAttribute('aria-pressed', active);
@@ -141,12 +159,21 @@ function renderNodes() {
     if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
   });
   for (const row of Array.from(list.children)) if (!visible.has(row)) row.remove();
-  $('hint').textContent = !s?.running
-    ? game ? '仅显示支持 UDP 的候选线路，开启后可检测联机。'
-      : expanded ? '仅下载线路不支持 UDP 联机。' : '优先显示支持联机的线路，开启后可测延迟。'
-    : game
-    ? 'HTTP 三次探测取中位数，波动为最大与最小值之差。'
-    : '峰值按本次加速中主机的持续连接采样。HTTP 延迟不代表下载速度。';
+  $('hint').textContent = splitOn(s)
+    ? '列表切换主线路。仅更换下载线路请使用上方的「下载线路」选择框。'
+    : isDownload(s)
+      ? '只加速使用 HTTP 代理的下载。游戏联机请改用主机网关。'
+      : !s?.running
+        ? game
+          ? '仅显示支持 UDP 的候选线路，开启后可检测联机。'
+          : expanded
+            ? '仅下载线路不支持 UDP 联机。'
+            : remote
+              ? '开启后可测延迟。'
+              : '点击「线路检测」可先测当前线路，无需启动网关。'
+        : game
+          ? 'HTTP 三次探测取中位数，波动为最大与最小值之差。'
+          : '峰值按本次加速中主机的持续连接采样。HTTP 延迟不代表下载速度。';
 }
 function details(id, pairs) {
   $(id).replaceChildren(
@@ -155,21 +182,14 @@ function details(id, pairs) {
 }
 function renderDetails(s) {
   const net = s.net;
-  const network = [
-    ['主机 IP', net.suggested_ns_ip],
-    ['子网掩码', net.subnet_mask],
-    ['网关', net.pc_ip],
-    ['首选 DNS', s.switch_dns],
-  ];
-  details('network', network);
-  details('quickNetwork', network);
-  $('nextStep').textContent = !s.running ? '手动填写 IP 和 DNS，关闭代理'
-    : s.console?.seen ? '已检测到主机流量'
-    : s.dns_port_busy ? '请核对首选 DNS，再测试连接' : '在 Switch 上选择「测试连接」';
-  $('dnsNote').textContent =
-    s.dns_note || '开启加速后，主机的 DNS 请求由网关处理。';
+  renderNetwork(s);
+  renderLink(s);
   details('health', [
-    ['网关', s.running ? '已启动' : '已停止'],
+    [
+      '接入模式',
+      isDownload(s) ? '轻量下载 · HTTP' : s.mode === 'global_rule' ? '全局分流 · TUN' : '主机网关 · TUN',
+    ],
+    ['服务', s.running ? '已启动' : '已停止'],
     [
       '运行时长',
       s.running && s.started_at
@@ -177,9 +197,19 @@ function renderDetails(s) {
         : '—',
     ],
     ['主机代理连接', s.console ? s.console.active + ' 条' : '未采样'],
+    ['主机 TCP / UDP', s.console ? s.console.tcp + ' / ' + s.console.udp : '—'],
     ['网卡', net.interface_name],
+    ['路由器', net.router_gateway],
     ['电脑 IP', net.pc_ip],
     ['当前节点', s.selected_tag],
+    ...(splitOn(s)
+      ? [
+          ['下载线路', s.download_tag],
+          ['下载线路连接', String(s.console?.download_active ?? '—')],
+        ]
+      : []),
+    ['主机平均下载', rate(s.console?.average_bps)],
+    ['最近 HTTP 探测', s.health?.http_ms ? s.health.http_ms + ' ms' : '—'],
     ['网关总下载', s.running ? rate(s.traffic.down_bps) : '—'],
     ['网关总上传', s.running ? rate(s.traffic.up_bps) : '—'],
   ]);
@@ -198,45 +228,72 @@ function renderDetails(s) {
   $('auto').checked = s.auto_start;
   $('auto').disabled = busy || offline;
   all('#gateway input,#gateway select,#gateway button,#subscription input,#subscription button').forEach(
-    el => (el.disabled = s.running || busy || offline),
+    (el) => (el.disabled = s.running || busy || offline),
   );
-  $('modeNote').textContent = s.running
-    ? '停止加速后可修改网关设置和订阅。'
-    : '主机 IP 留空使用建议值。仅加速主机会将其他 TUN 流量直连，不修改系统代理设置。';
+  modeNote();
 }
 function render() {
   const s = statusData;
   const game = scene === 'game';
-  all('[data-scene]').forEach(b => b.setAttribute('aria-pressed', b.dataset.scene === scene));
+  all('[data-scene]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.scene === scene));
   $('boost').disabled = offline || busy;
   $('host').classList.toggle('online', !offline);
   $('host').textContent = offline ? '控制台离线' : remote ? '已连接电脑' : s.net.pc_ip || '本机';
   if (offline) {
     $('headline').textContent = '控制台离线';
     $('quickNetwork').replaceChildren();
+    $('editAddress').hidden = true;
     $('nextStep').textContent = '等待重新连接';
     $('subtitle').textContent = '连接恢复后自动刷新';
-    $('device').textContent = 'Nintendo Switch 2';
+    for (const id of ['pcState', 'consoleState', 'nodeState', 'downRate', 'upRate']) state(id, '—');
+    $('elapsed').textContent = '';
+    drawGraph();
+    $('pulseStrip').hidden = true;
+    all('.strategy button,.strategy select').forEach((b) => (b.disabled = true));
+    all('[data-engine],#routeCheck,#httpProbe').forEach((b) => (b.disabled = true));
     $('boost').querySelector('span').textContent = '等待连接';
     $('batch').disabled = true;
-    all('.row button,dialog form button,#probe,#auto').forEach(b => (b.disabled = true));
+    all('.row button,dialog form button,#probe,#auto').forEach((b) => (b.disabled = true));
     return;
   }
   const cur = selected(),
     needsUDP = game && !cur?.supports_udp;
   const running = s.running;
-  const noUDP = game && !s.nodes.some(n => n.supports_udp);
-  let title = !cur ? '添加订阅' : game ? '准备联机' : '准备下载';
+  const noUDP = game && !s.nodes.some((n) => n.supports_udp);
+  const lite = isDownload(s);
+  $('gatewayLabel').textContent = s.mode === 'global_rule' ? '全局分流' : '主机网关';
+  all('[data-engine]').forEach((b) => {
+    const active = (b.dataset.engine === 'download_proxy') === lite;
+    b.setAttribute('aria-pressed', active);
+    b.disabled = busy || (running && !active);
+    b.title = running ? '请先停止加速再切换模式' : modeHelp[active ? s.mode : b.dataset.engine];
+  });
+  document.querySelector('.filters').hidden = lite;
+  let title = !cur ? '添加订阅' : lite ? '准备下载' : game ? '准备联机' : '准备加速';
   if (needsUDP && cur) title = noUDP ? '暂无联机线路' : '请选择联机线路';
   if (s.core_failed) title = '加速意外停止';
   if (running) {
-    title = !s.console ? '正在检测主机' : s.console.active ? '主机已连接'
-      : s.console.seen ? '主机暂无流量' : '等待主机连接';
+    title = !s.console
+      ? '正在检测主机'
+      : s.console.active
+        ? '主机已连接'
+        : s.console.seen
+          ? '主机暂无流量'
+          : '等待主机连接';
+    if (game && !lite && s.console?.active) title = s.console.udp ? '检测到主机 UDP' : '仅有 TCP 连接';
+    if (game && !lite && udpFailed(s)) title = '联机待验证';
     if (needsUDP) title = '需要联机线路';
   }
   const activity = s.console?.active
-    ? (game ? s.console.active + ' 条连接' : rate(s.console.down_bps)) : '网关已启动';
-  $('device').textContent = 'Nintendo Switch 2 · ' + (game ? '游戏联机' : '下载与更新');
+    ? game
+      ? s.console.active + ' 条连接'
+      : rate(s.console.down_bps)
+    : lite
+      ? '代理已启动'
+      : '网关已启动';
+  if (s.link?.lan_ready === false) title = '请检查网络';
+  else if (missingForwarding(s)) title = '网关转发异常';
+  else if (s.link?.address_valid === false) title = '请确认主机 IP';
   $('headline').textContent = title;
   $('subtitle').textContent = cur
     ? (needsUDP ? '仅支持下载' : running ? activity : '当前线路') + ' · ' + cur.tag
@@ -250,11 +307,67 @@ function render() {
       ? '停止加速'
       : !cur
         ? '导入订阅'
-        : needsUDP
-          ? noUDP ? '查看设置' : '选择联机线路'
-          : s.core_failed ? '重新加速' : '开启加速';
+        : s.link?.lan_ready === false
+          ? '连接诊断'
+          : s.link?.address_valid === false
+            ? '修改主机 IP'
+            : needsUDP
+              ? noUDP
+                ? '查看设置'
+                : '选择联机线路'
+              : s.core_failed
+                ? '重新加速'
+                : '开启加速';
+  const conflicts = s.conflicts || [];
+  const blocked = conflicts.some((issue) => issue.level === 'block');
+  if (blocked && cur && !running && !busy) $('boost').querySelector('span').textContent = '查看冲突';
+  $('notice').classList.toggle(
+    'info',
+    !blocked &&
+      !s.core_failed &&
+      s.health?.state !== 'bad' &&
+      !missingForwarding(s) &&
+      s.link?.lan_ready !== false &&
+      s.link?.address_valid !== false &&
+      !udpFailed(s),
+  );
+  $('conflicts').replaceChildren(
+    ...conflicts.map((issue) => {
+      const row = element(
+        'p',
+        (issue.level === 'block' ? '阻塞 · ' : '警告 · ') + issue.reason + '。' + issue.advice,
+      );
+      if (issue.level === 'block') row.dataset.tone = 'bad';
+      return row;
+    }),
+  );
   const notice = [
+    s.recovery_note,
+    s.failover_note,
+    s.running && game && !lite && udpFailed(s)
+      ? 'UDP 探测未确认，请在诊断中复测或尝试其他联机线路。'
+      : '',
+    s.health?.state === 'bad' && (!game || lite)
+      ? s.health.source === 'stun'
+        ? 'UDP 探测异常，请在联机前复测。'
+        : 'HTTP 探测未通过，请核对实际下载进度。'
+      : '',
+    s.health?.state === 'warn' ? '近期探测波动较大，请在联机前查看抖动和探测丢失。' : '',
+    ...conflicts.filter((c) => c.level === 'block').map((c) => c.reason + '。' + c.advice),
+    conflicts.length && !conflicts.some((c) => c.level === 'block')
+      ? '有 ' + conflicts.length + ' 条兼容性提示，可在连接诊断中查看。'
+      : '',
     s.core_failed ? '加速内核意外退出。可在电脑「连接诊断 → 运行日志」查看原因。' : '',
+    s.link?.other_route
+      ? '当前到 8.8.8.8 的路由经过 ' +
+        s.link.other_route +
+        '。' +
+        (lite ? '请留意其他代理的影响。' : '请检查是否有其他 TUN 正在运行。')
+      : '',
+    s.link?.lan_ready === false || missingForwarding(s)
+      ? '请打开连接诊断，检查电脑网卡和转发状态。'
+      : '',
+    s.link?.address_valid === false && s.net.pc_ip ? '请在设置中修改主机 IP，确保与电脑同网段。' : '',
     s.mode === 'global_rule' ? '全局分流已选中，电脑流量也会参与分流。' : '',
   ]
     .filter(Boolean)
@@ -263,9 +376,16 @@ function render() {
   $('notice').textContent = notice;
   renderNodes();
   renderDetails(s);
+  renderStrategy(s);
+  renderPulse(s);
+  renderSmart(s);
 }
 function receive(s) {
   s.nodes ||= [];
+  if (s.started_at !== statusData?.started_at || s.mode !== statusData?.mode) {
+    $('diagResults').replaceChildren();
+    $('repair').hidden = true;
+  }
   if (s.last_updated !== statusData?.last_updated) {
     rowCache.clear();
     measurements.clear();
@@ -273,6 +393,15 @@ function receive(s) {
   if (s.started_at !== statusData?.started_at) {
     batch?.controller.abort();
     measurements.clear();
+  }
+  if (s.game !== statusData?.game || (isDownload(statusData) && !isDownload(s) && s.game))
+    scene = multiplayer(s.game) ? 'game' : 'download';
+  if (isDownload(s) && scene !== 'download') {
+    scene = 'download';
+    sortBy = 'default';
+    reversed = false;
+    expanded = false;
+    $('search').value = '';
   }
   offline = false;
   statusData = s;

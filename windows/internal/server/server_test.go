@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"winkvpn/core/config"
 	"winkvpn/core/sub"
 	"winkvpn/windows/internal/gateway"
 	"winkvpn/windows/internal/runner"
@@ -98,6 +100,8 @@ func TestEmbeddedWebAssets(t *testing.T) {
 		"/css/settings.css",
 		"/css/overlays.css",
 		"/css/responsive.css",
+		"/css/dashboard.css",
+		"/js/link.js",
 		"/js/core.js",
 		"/js/visuals.js",
 		"/js/render.js",
@@ -114,6 +118,69 @@ func TestEmbeddedWebAssets(t *testing.T) {
 		if rec.Body.Len() == 0 {
 			t.Errorf("GET %s: expected non-empty body", p)
 		}
+	}
+}
+
+func TestCheckListeners(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	for _, st := range []storage.Settings{
+		{ClashAPIPort: port},
+		{ProxyPort: port},
+		{ProxyPort: port, Mode: config.ModeDownload},
+	} {
+		if err := checkListeners(st, "127.0.0.1"); err == nil || !strings.Contains(err.Error(), "端口") {
+			t.Fatal("missed occupied port")
+		}
+	}
+}
+
+func TestDownloadModePersistenceAndNATGuard(t *testing.T) {
+	tmp := t.TempDir()
+	store, err := storage.NewStore(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WINK_TEST_CORE", "1")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := runner.NewRunner(exe, tmp)
+	ctrl := NewController(store, run, gateway.NewManager(), nil, nil)
+	handler := ctrl.Handler()
+	post := func(path, body string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/"+path, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:12345"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	post("settings", `{"mode":"download_proxy"}`, 200)
+	post("settings", `{"mode":"unknown"}`, 400)
+	reload, err := storage.NewStore(tmp)
+	if err != nil || reload.Get().Mode != config.ModeDownload || ctrl.Status().SwitchDNS != "" {
+		t.Fatal("download settings not saved")
+	}
+	if err := run.Start([]byte("{}"), 0); err != nil {
+		t.Fatal(err)
+	}
+	defer run.Stop()
+	post("settings", `{"mode":"console_only"}`, 409)
+	post("node/test-nat", "{}", 409)
+	if err := run.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	post("settings", `{"mode":"console_only"}`, 200)
+	if ctrl.Status().SwitchDNS != config.SwitchFallbackDNS {
+		t.Fatal("missing gateway DNS")
 	}
 }
 
@@ -283,6 +350,8 @@ func TestRemoteApprovalAndStatusMetadata(t *testing.T) {
 		}
 	}
 	request(phone, "logs", "", 403)
+	request(phone, "node/preflight?tag=Tokyo", "{}", 403)
+	request(pc, "node/preflight?tag=Unknown", "{}", 409)
 	request(phone, "sub/update", "{}", 403)
 	request(phone, "node/select", `{"tag":"Missing"}`, 400)
 	if store.Get().SelectedTag != "Tokyo" || store.Get().Nodes[0].Outbound["password"] != "secret" {
