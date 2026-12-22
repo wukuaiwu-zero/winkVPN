@@ -249,7 +249,7 @@ $('smart').onclick = async () => {
   $('ranking').replaceChildren();
   $('applyBest').hidden = true;
   $('explain').textContent =
-    '正在逐条检测 ' + tags.length + ' 条候选线路，约需 10–60 秒。关闭即可取消。';
+    '正在检测 ' + tags.length + ' 条候选线路，每批最多 3 条。关闭即可取消。';
   try {
     const data = await api('node/smart-select', { scene: use, tags }, 75000, controller.signal);
     if (controller.signal.aborted) return;

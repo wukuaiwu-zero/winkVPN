@@ -72,7 +72,7 @@ internal suspend fun quickBoost(
     val download = snapshot.mode == "download_proxy"
     check(tags.isNotEmpty()) { if (download) "请先导入订阅。" else "没有支持 UDP 的联机线路，请检查订阅。" }
     val method = if (download) "HTTP 下载" else "UDP 联机"
-    progress("正在评估 ${tags.size} 条 ${method}线路，预计需要 10–60 秒", true)
+    progress("正在评估 ${tags.size} 条 ${method}线路，最多同时检测 3 条", true)
     val scene = if (download) "download" else "game"
     var best = target.recommend(scene, tags)
     if (best.isBlank() && initial == null) {

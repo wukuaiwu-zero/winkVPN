@@ -9,7 +9,14 @@ const head = execFileSync('git', ['show', 'HEAD:' + gradle], { cwd: root, encodi
 const namePattern = /(?<=versionName = ")\d+\.\d+\.\d+(?=")/;
 const codePattern = /(?<=versionCode = )\d+\b/;
 const [, major, minor, patch] = head.match(/versionName = "(\d+)\.(\d+)\.(\d+)"/);
-const version = `${major}.${minor}.${Number(patch) + 1}`;
+const versions = {
+  '--patch': `${major}.${minor}.${Number(patch) + 1}`,
+  '--minor': `${major}.${Number(minor) + 1}.0`,
+  '--major': `${Number(major) + 1}.0.0`,
+};
+const bump = process.argv[2] || '--patch';
+if (!Object.hasOwn(versions, bump)) throw new Error('Expected --patch, --minor or --major');
+const version = versions[bump];
 const code = String(Number(head.match(codePattern)[0]) + 1);
 
 // Check every target before changing any files. Keep unrelated edits and line endings.

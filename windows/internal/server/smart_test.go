@@ -1,8 +1,10 @@
 package server
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"winkvpn/core/sub"
@@ -10,6 +12,42 @@ import (
 	"winkvpn/windows/internal/runner"
 	"winkvpn/windows/internal/storage"
 )
+
+func TestProbeBatchBoundAndOrder(t *testing.T) {
+	var active, peak atomic.Int32
+	nodes := []sub.Node{{Tag: "a"}, {Tag: "b"}, {Tag: "c"}, {Tag: "d"}, {Tag: "e"}, {Tag: "f"}}
+	barrier := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var released atomic.Bool
+	probe := func(c context.Context, n sub.Node) runner.Rating {
+		count := active.Add(1)
+		defer active.Add(-1)
+		for old := peak.Load(); old < count && !peak.CompareAndSwap(old, count); old = peak.Load() {
+		}
+		if count == 3 && released.CompareAndSwap(false, true) {
+			close(barrier)
+		}
+		select {
+		case <-barrier:
+		case <-c.Done():
+		}
+		return runner.Rating{Tag: n.Tag}
+	}
+	rows := probeBatch(ctx, nodes, probe)
+	if len(rows) != 6 || peak.Load() != 3 || active.Load() != 0 || ctx.Err() != nil {
+		t.Fatal(rows, peak.Load())
+	}
+	for i, row := range rows {
+		if row.Tag != nodes[i].Tag {
+			t.Fatal("order")
+		}
+	}
+	cancel()
+	if len(probeBatch(ctx, nodes, probe)) != 0 {
+		t.Fatal("started work after cancellation")
+	}
+}
 
 func TestSmartDownload(t *testing.T) {
 	st := storage.Settings{Game: "kart", Sessions: []storage.Session{{Game: "kart", Lines: []storage.Line{{Tag: "a", Bytes: 12000000, Millis: 6000, Source: "stun", RTT: 49, Samples: 5}, {Tag: "b", Bytes: 3000000, Millis: 100}}}}}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 	"winkvpn/core/config"
 	"winkvpn/core/sub"
@@ -102,6 +103,32 @@ func sortRatings(rows []runner.Rating, game bool) {
 	})
 }
 
+// Each probe has its own loopback core and working directory. Keep tie ordering
+// deterministic regardless of the order in which probes finish.
+func probeBatch(ctx context.Context, nodes []sub.Node, probe func(context.Context, sub.Node) runner.Rating) []runner.Rating {
+	rows := make([]runner.Rating, len(nodes))
+	jobs := make(chan int, len(nodes))
+	for i := range nodes {
+		jobs <- i
+	}
+	close(jobs)
+	var workers sync.WaitGroup
+	for range min(3, len(nodes)) {
+		workers.Go(func() {
+			for i := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				test, cancel := context.WithTimeout(ctx, 9*time.Second)
+				rows[i] = probe(test, nodes[i])
+				cancel()
+			}
+		})
+	}
+	workers.Wait()
+	return slices.DeleteFunc(rows, func(row runner.Rating) bool { return row.Tag == "" })
+}
+
 func (c *Controller) smartSelect(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Scene string   `json:"scene"`
@@ -140,19 +167,15 @@ func (c *Controller) smartSelect(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 65*time.Second)
 	defer cancel()
-	var results []runner.Rating
+	live := c.runner.Console()
+	results := probeBatch(ctx, nodes, func(test context.Context, n sub.Node) runner.Rating {
+		speed, bonus := historyFor(st, n.Tag, live)
+		return c.runner.Evaluate(test, n, game, speed, bonus)
+	})
 	var stable []backup
-	for _, n := range nodes {
-		if ctx.Err() != nil {
-			break
-		}
-		speed, bonus := historyFor(st, n.Tag, c.runner.Console())
-		test, stop := context.WithTimeout(ctx, 9*time.Second)
-		row := c.runner.Evaluate(test, n, game, speed, bonus)
-		stop()
-		results = append(results, row)
+	for _, row := range results {
 		if game && row.Responses == 3 && row.Jitter < 30 && row.RTT < 170 && row.Score > 0 {
-			stable = append(stable, backup{n.Tag, row.Score, time.Now()})
+			stable = append(stable, backup{row.Tag, row.Score, time.Now()})
 		}
 	}
 	if r.Context().Err() != nil {
