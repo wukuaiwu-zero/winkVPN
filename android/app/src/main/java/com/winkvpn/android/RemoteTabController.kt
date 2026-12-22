@@ -15,8 +15,6 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -41,7 +39,7 @@ internal class RemoteTabController(
     private var wakeJob: Job? = null
     private var wakeMessage: OfflineNotice? = null
     private var isBusyAction = false
-    private var quickJob: Job? = null
+    private var quickObserver: Job? = null
     private var quickResult: String? = null
 
     fun buildView(): ScrollView {
@@ -105,6 +103,7 @@ internal class RemoteTabController(
 
     fun startPolling() {
         stopPolling()
+        quickObserver = activity.lifecycleScope.launch { QuickService.state.collect(::displayQuick) }
         pollingJob = activity.lifecycleScope.launch {
             while (isActive) {
                 pollOnce()
@@ -118,7 +117,7 @@ internal class RemoteTabController(
         pollingJob = null
         statusJob?.cancel()
         statusJob = null
-        cancelQuick()
+        quickObserver?.cancel()
         resetWake()
     }
 
@@ -139,7 +138,7 @@ internal class RemoteTabController(
     }
 
     private fun renderQuick() {
-        if (quickJob != null) return
+        if (QuickService.state.value.busy) return
         val st = remoteStatus?.takeIf { remoteOnline }
         val manualWake = wakeMessage?.canWake == false
         views.quickPanel.visibility = if (currentHost().isBlank() || manualWake ||
@@ -151,7 +150,7 @@ internal class RemoteTabController(
             else -> "智能选线并加速"
         }
         views.quickHint.text = quickResult ?: when {
-            st == null -> "电脑响应后，沿用已保存的模式自动选线。请保持此页打开。"
+            st == null -> "唤醒后按已保存的模式自动选线，可在通知栏查看进度。"
             st.running -> "停止当前线路并恢复电脑网络，完成后再睡眠。"
             st.mode == "download_proxy" -> "轻量下载 · 比较 HTTP 连通性、延迟和历史下载速度。"
             st.mode == "global_rule" -> "全局分流 · 按 UDP 联机质量选线，也会影响电脑流量。"
@@ -159,26 +158,33 @@ internal class RemoteTabController(
         }
     }
 
-    private fun finishQuick() {
-        quickJob = null
-        views.quickPanel.keepScreenOn = false
+    private fun displayQuick(state: QuickState) {
+        if (state.busy) {
+            statusJob?.cancel()
+            resetWake()
+            remoteConfigExpanded = false
+            applyConfigVisibility(false)
+            views.quickPanel.visibility = View.VISIBLE
+            views.remoteConfigToggleBtn.isEnabled = false
+            views.remoteOnlineWrap.visibility = View.GONE
+            views.remoteOfflineDeck.visibility = View.GONE
+            views.quickHint.text = state.message
+            views.quickButton.isEnabled = state.cancellable
+            views.quickButton.text = if (state.cancellable) "取消自动启动" else "正在启动…"
+            return
+        }
+        quickResult = state.message.ifBlank { null }
         views.remoteConfigToggleBtn.isEnabled = true
         views.remoteOnlineWrap.visibility = if (remoteOnline) View.VISIBLE else View.GONE
         views.remoteOfflineDeck.visibility = if (remoteOnline) View.GONE else View.VISIBLE
         renderQuick()
-    }
-
-    private fun cancelQuick() {
-        val job = quickJob ?: return
-        // Once the start request has been issued only a fresh status can confirm its outcome.
-        quickResult = if (views.quickButton.isEnabled) "已取消自动启动。" else "启动请求已发出，请核对当前状态。"
-        finishQuick()
-        job.cancel()
+        if (pollingJob != null) pollOnce()
     }
 
     private fun quickAction() {
-        if (quickJob != null) {
-            if (views.quickButton.isEnabled) cancelQuick()
+        val state = QuickService.state.value
+        if (state.busy) {
+            if (state.cancellable) QuickService.cancelFrom(activity)
             return
         }
         if (isBusyAction || currentHost().isBlank()) return
@@ -186,46 +192,14 @@ internal class RemoteTabController(
             confirmSleep()
             return
         }
-        val target = RemoteClient.quickTarget(currentHost(), currentPort(), currentMac())
-        statusJob?.cancel()
-        resetWake()
-        remoteConfigExpanded = false
-        applyConfigVisibility(false)
-        views.quickPanel.keepScreenOn = true
-        views.remoteConfigToggleBtn.isEnabled = false
-        views.remoteOnlineWrap.visibility = View.GONE
-        views.remoteOfflineDeck.visibility = View.GONE
-        quickResult = null
-        val job = activity.lifecycleScope.launch(start = CoroutineStart.LAZY) {
-            try {
-                val st = quickBoost(target) { text, cancellable ->
-                    views.quickHint.text = text
-                    views.quickButton.isEnabled = cancellable
-                    views.quickButton.text = if (cancellable) "取消自动启动" else "正在启动…"
-                }
-                remoteStatus = st
-                setOnline(true)
-                renderState(st)
-                views.remoteOrbital.triggerSurge()
-                activity.toast("加速运行中 · ${st.selectedTag}")
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                quickResult = when (error) {
-                    is RemoteHttpException -> if (error.code == 403) connectionNotice(error).hint else error.message
-                    is java.io.IOException -> "连接中断，请核对当前状态后重试。"
-                    else -> error.message ?: "未能完成智能加速，请重试。"
-                }
-                activity.toast(quickResult ?: "未能完成智能加速，请重试。")
-            } finally {
-                if (quickJob == coroutineContext[Job]) {
-                    finishQuick()
-                    pollOnce()
-                }
-            }
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            !prefs.getBoolean("quick_notifications_requested", false)) {
+            prefs.edit().putBoolean("quick_notifications_requested", true).apply()
+            activity.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 311)
         }
-        quickJob = job
-        job.start()
+        runCatching { QuickService.launchFrom(activity) }
+            .onFailure { activity.toast("无法开始后台任务，请在前台重试。") }
     }
 
     private fun currentHost(): String = prefs.getString("pc_ip", "").orEmpty().trim()
@@ -266,7 +240,7 @@ internal class RemoteTabController(
     }
 
     private fun pollOnce() {
-        if (quickJob != null || statusJob?.isActive == true) return
+        if (QuickService.state.value.busy || statusJob?.isActive == true) return
         val host = currentHost()
         val port = currentPort()
         if (host.isBlank()) {
@@ -604,7 +578,7 @@ internal class RemoteTabController(
 
     private fun confirmSleep() {
         val st = remoteStatus ?: return
-        if (!remoteOnline || isBusyAction || quickJob != null) return
+        if (!remoteOnline || isBusyAction || QuickService.state.value.busy) return
         if (st.quickConfig.isBlank() && st.running) {
             activity.toast("请更新电脑版或先手动停止加速。")
             return

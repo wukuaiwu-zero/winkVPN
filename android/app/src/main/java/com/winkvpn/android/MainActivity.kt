@@ -130,9 +130,14 @@ class MainActivity : AppCompatActivity() {
 
         // Restore last active tab (default: "proxy")
         val savedTab = prefs.getString("last_tab", TAB_PROXY) ?: TAB_PROXY
-        switchTab(if (savedTab == TAB_REMOTE) TAB_REMOTE else TAB_PROXY, save = false)
+        switchTab(if (intent.getBooleanExtra("remote", false) || savedTab == TAB_REMOTE) TAB_REMOTE else TAB_PROXY, save = false)
         proxyTab.refreshUI()
         remoteTab.updateHeader()
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("remote", false)) switchTab(TAB_REMOTE)
     }
 
     override fun onResume() {
