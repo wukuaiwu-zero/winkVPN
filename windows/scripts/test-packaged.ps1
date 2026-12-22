@@ -1,7 +1,10 @@
 # Run from the repository root with PowerShell 7.4+, Playwright and Chrome.
 # Use a fresh LOCALAPPDATA tree and loopback-only test upstreams. No TUN or firewall edits.
 $ErrorActionPreference='Stop'
-$exe=(Resolve-Path 'dist/WinkVPN-v3.0.0.exe').Path
+$gradle=Get-Content -LiteralPath 'android/app/build.gradle.kts' -Raw
+if ($gradle -notmatch 'versionName = "(\d+\.\d+\.\d+)"') {throw 'Missing project version'}
+$version=$Matches[1]
+$exe=(Resolve-Path "dist/WinkVPN-v$version.exe").Path
 $tempDir=Join-Path $PWD ('.build-cache/test-3-'+[guid]::NewGuid().ToString('N'))
 $d=New-Item -ItemType Directory -Path "$tempDir\WinkVPN"
 $ports=@()
@@ -36,7 +39,7 @@ try {
   Write-Output 'Local device cache API OK'
   if(!$s.link.lan_ready -or !$s.link.address_valid -or !$s.net.router_gateway){throw 'no active LAN'}
   if((Get-FileHash "$d/bin/sing-box.exe").Hash -ne (Get-FileHash '.build-cache/sing-box.exe').Hash){throw 'embedded binary mismatch'}
-  node windows/scripts/test-packaged.cjs $base
+  node windows/scripts/test-packaged.cjs $base $version
   if($LASTEXITCODE -ne 0) {throw 'Browser checks failed'}
   $s=Get-WinkTestStatus
   if(!$s.health -or $s.health.source -ne 'http'){throw 'lite health must only measure HTTP'}

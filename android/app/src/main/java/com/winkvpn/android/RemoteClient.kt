@@ -52,6 +52,9 @@ object RemoteClient {
 
     fun fetchStatus(host: String, port: Int): RemoteStatus {
         val root = requestJson(host, port, "GET", "/api/status", null, readTimeout = 4000)
+        if (root.opt("running") !is Boolean || (!root.has("mode") && !root.has("nodes"))) {
+            throw InvalidStatusResponse()
+        }
         return parseStatus(root)
     }
 
@@ -125,7 +128,7 @@ object RemoteClient {
             val obj = runCatching { JSONObject(text) }.getOrNull()
             if (code !in 200..299) {
                 val errMsg = obj?.optString("error").orEmpty().ifBlank { "请求失败 (HTTP $code)" }
-                throw IllegalStateException(errMsg)
+                throw RemoteHttpException(code, errMsg)
             }
             return obj ?: JSONObject()
         } finally {

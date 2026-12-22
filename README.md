@@ -1,4 +1,4 @@
-# WinkVPN 3.0.0 · Switch 加速
+# WinkVPN 3.0.1 · Switch 加速
 
 用自己的 Clash 或 sing-box 订阅给 Nintendo Switch / Switch 2 加速。Windows 电脑作为网关，手机浏览器或 Android App 可以遥控电脑。Android App 还支持 WOL 唤醒与独立 HTTP 代理。
 
@@ -75,12 +75,13 @@
 
 ## 二、手机遥控与 WOL 唤醒（Android 端）
 
-1. **台式机开启 WOL（如需手机远程开机）**：
-   - 主板 BIOS 开启 `Wake on LAN / Power On By PCI-E`；
+1. **配置台式机的网络唤醒**
+   - 在主板 BIOS 开启 `Wake on LAN / Power On By PCI-E`。以[微星主板](https://www.msi.cn/support/technical_details/MB_Wake_On_LAN)为例，在「高级 → 唤醒事件设置」中将「唤醒事件管理」设为 BIOS，允许「PCIE 设备唤醒」。在「高级 → 电源管理设置」中禁止 ErP Ready。按 F10 核对并保存。
    - Windows「设备管理器 → 网络适配器 → 网卡属性 → 电源管理」勾选 *允许此设备唤醒计算机* 与 *只允许幻数据包唤醒计算机*。
 2. **扫码或安装 Android App**：
    - 手机连接同一局域网，在电脑打开「手机遥控」。用手机浏览器扫码或用 Android App 连接后，核对手机 IP 并在电脑点击「允许此地址」。授权基于 IP，使用局域网 HTTP，允许控制电源。仅在可信网络使用，手机更换 IP 后请撤销旧地址并重新授权。
-   - 若使用配套 Android App，在「遥控电脑」Tab 填入台式机 IP、端口（`17890`）与 MAC 地址，即可一键唤醒并直接操作，玩完可在「设置」里让台式机**休眠**或**关机**。
+   - 在 Android App「遥控电脑」中填入台式机局域网 IP、端口（默认 `17890`）和有线网卡 MAC。保持电脑版在托盘运行，先确认手机能连接，再测试睡眠和唤醒。
+   - 「已发送唤醒包」表示手机已发包。App 等待电脑版响应 30 秒，超时后仍会自动重连。电脑已醒时请检查电脑版是否运行、地址和手机授权。电脑仍在睡眠时请检查主板设置、网卡和有线连接。
 3. **免电脑逛 eShop / 下载游戏**：
    - 在 Android App 切换到「免电脑 · eShop 代理」Tab，拉取订阅后开启手机代理；
    - Switch 网络设置中将「代理服务器」设为 **开启**，服务器填手机 Wi-Fi IP，端口填 `17891`。
@@ -119,7 +120,7 @@ node windows/scripts/test-ui.cjs
 ```powershell
 go vet ./...
 go test -race ./...
-go build -trimpath -tags embed_core -ldflags="-s -w -H=windowsgui" -o dist/WinkVPN-v3.0.0.exe ./windows/cmd/winkvpn
+go build -trimpath -tags embed_core -ldflags="-s -w -H=windowsgui" -o dist/WinkVPN-v3.0.1.exe ./windows/cmd/winkvpn
 ./windows/scripts/test-packaged.ps1
 ```
 

@@ -20,7 +20,8 @@ const { chromium } = require('playwright'),
     assert.equal(await page.innerText('#headline'), '准备加速');
     await page.waitForSelector('#toast', { state: 'hidden' });
     await page.click('#editAddress');
-    assert.match(await page.innerText('#settings'), /v3.0.0/);
+    assert.equal(await page.textContent('header .version'), process.argv[3]);
+    assert.equal(await page.textContent('#settings h3 small'), 'v' + process.argv[3]);
     await page.fill('#ip', '127.0.0.1');
     await page.click('#gateway .primary');
     await page.waitForSelector('#settings #toast');

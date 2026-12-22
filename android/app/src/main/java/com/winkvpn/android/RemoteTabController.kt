@@ -3,6 +3,7 @@ package com.winkvpn.android
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
 import android.transition.AutoTransition
 import android.transition.TransitionManager
 import android.view.Gravity
@@ -34,7 +35,9 @@ internal class RemoteTabController(
     private var remoteDelays = mutableMapOf<String, Int>()
     private var remoteOnline = false
     private var pollingJob: Job? = null
-    private var wakePollJob: Job? = null
+    private var statusJob: Job? = null
+    private var wakeJob: Job? = null
+    private var wakeMessage: OfflineNotice? = null
     private var isBusyAction = false
 
     fun buildView(): ScrollView {
@@ -47,7 +50,10 @@ internal class RemoteTabController(
                 },
                 onSaveConfig = { saveConfigAndConnect() },
                 onWake = { triggerWol() },
-                onRetry = { pollOnce() },
+                onRetry = {
+                    if (wakeJob?.isActive != true) wakeMessage = null
+                    pollOnce()
+                },
                 onToggleMode = { toggleMode() },
                 onToggleBoost = { toggleBoost() },
                 onTestNat = { triggerNat() },
@@ -61,7 +67,7 @@ internal class RemoteTabController(
                 },
                 onTestSpeed = { testAllNodes() },
                 onSleep = {
-                    confirmPower("立即休眠", "台式机将进入睡眠并断开连接；之后可通过 WOL 一键唤醒。", "sleep")
+                    confirmPower("立即休眠", "台式机将进入睡眠并断开连接。请先确认主板和有线网卡已启用网络唤醒。", "sleep")
                 },
                 onShutdown = {
                     confirmPower("60 秒后关机", "将开始 60 秒倒计时关机；倒计时内可点击「取消关机」撤回。", "shutdown")
@@ -106,8 +112,24 @@ internal class RemoteTabController(
     fun stopPolling() {
         pollingJob?.cancel()
         pollingJob = null
-        wakePollJob?.cancel()
-        wakePollJob = null
+        statusJob?.cancel()
+        statusJob = null
+        resetWake()
+    }
+
+    private fun resetWake() {
+        wakeJob?.cancel()
+        wakeJob = null
+        wakeMessage = null
+        views.remoteWakeBtn.visibility = View.VISIBLE
+        views.remoteOfflineTitle.text = "尚未连接台式机"
+        views.remoteOfflineHint.text = "请确认电脑版 WinkVPN 已启动。"
+    }
+
+    private fun showNotice(notice: OfflineNotice) {
+        views.remoteOfflineTitle.text = notice.title
+        views.remoteOfflineHint.text = notice.hint
+        views.remoteWakeBtn.visibility = if (notice.canWake) View.VISIBLE else View.GONE
     }
 
     private fun currentHost(): String = prefs.getString("pc_ip", "").orEmpty().trim()
@@ -128,6 +150,13 @@ internal class RemoteTabController(
             activity.toast("请填写台式机局域网 IP")
             return
         }
+        if (port.toIntOrNull() !in 1..65535) {
+            activity.toast("端口应为 1 到 65535")
+            return
+        }
+        statusJob?.cancel()
+        resetWake()
+        setOnline(false)
         prefs.edit()
             .putString("pc_ip", ip)
             .putString("pc_port", port)
@@ -140,13 +169,15 @@ internal class RemoteTabController(
     }
 
     private fun pollOnce() {
+        if (statusJob?.isActive == true) return
         val host = currentHost()
         val port = currentPort()
         if (host.isBlank()) {
             setOnline(false)
+            showNotice(OfflineNotice("请配置台式机", "请填写电脑的局域网 IP 和端口，网络唤醒还需要有线网卡的 MAC 地址。", false))
             return
         }
-        activity.lifecycleScope.launch {
+        statusJob = activity.lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) { runCatching { RemoteClient.fetchStatus(host, port) } }
             res.onSuccess { st ->
                 remoteStatus = st
@@ -154,6 +185,10 @@ internal class RemoteTabController(
                 renderState(st)
             }.onFailure {
                 setOnline(false)
+                val failure = connectionNotice(it)
+                // Even an authorization error confirms the HTTP service responded.
+                if (!failure.canWake && wakeMessage != null) resetWake()
+                showNotice(wakeMessage ?: failure)
             }
         }
     }
@@ -167,13 +202,11 @@ internal class RemoteTabController(
             shape = GradientDrawable.OVAL
             setColor(Color.parseColor(if (online) P.MINT else "#9CA3AF"))
         }
-        if (online) {
-            wakePollJob?.cancel()
-            wakePollJob = null
-        }
+        if (online) resetWake()
     }
 
     private fun triggerWol() {
+        if (remoteOnline || wakeJob?.isActive == true) return
         val mac = currentMac()
         val host = currentHost()
         if (mac.isBlank()) {
@@ -182,21 +215,23 @@ internal class RemoteTabController(
             activity.toast("请先填写台式机 MAC 地址")
             return
         }
-        activity.lifecycleScope.launch {
+        wakeJob = activity.lifecycleScope.launch {
+            wakeMessage = OfflineNotice("正在发送唤醒包", "请保持手机连接局域网。", false).also(::showNotice)
             val res = withContext(Dispatchers.IO) { runCatching { WolSender.sendMagicPacket(mac, host) } }
             res.onSuccess {
-                views.remoteOfflineHint.text = "已发送 WOL 唤醒包，正在等待台式机上线…"
-                activity.toast("已发送 WOL 唤醒指令")
-                wakePollJob?.cancel()
-                wakePollJob = activity.lifecycleScope.launch wake@{
-                    repeat(20) {
-                        delay(1500)
-                        if (remoteOnline) return@wake
-                        pollOnce()
-                    }
+                val deadline = SystemClock.elapsedRealtime() + 30_000L
+                pollOnce()
+                while (isActive) {
+                    val remaining = deadline - SystemClock.elapsedRealtime()
+                    val seconds = ((remaining.coerceAtLeast(0L) + 999) / 1000).toInt()
+                    wakeMessage = wakeNotice(seconds).also(::showNotice)
+                    if (seconds == 0) break
+                    delay(minOf(remaining, 1000L))
                 }
             }.onFailure {
-                activity.toast(it.message ?: "发送 WOL 失败")
+                val reason = if (it is IllegalArgumentException) "请检查有线网卡的 MAC 地址。"
+                    else "请连接与电脑在同一局域网的 Wi-Fi 后重试。"
+                wakeMessage = OfflineNotice("唤醒包发送失败", reason).also(::showNotice)
             }
         }
     }

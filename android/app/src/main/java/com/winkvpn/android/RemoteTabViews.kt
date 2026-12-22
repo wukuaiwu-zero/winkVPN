@@ -39,6 +39,7 @@ internal class RemoteTabViews {
     lateinit var pcPortInput: EditText
     lateinit var pcMacInput: EditText
     lateinit var remoteOfflineDeck: LinearLayout
+    lateinit var remoteOfflineTitle: TextView
     lateinit var remoteOfflineHint: TextView
     lateinit var remoteWakeBtn: Button
     lateinit var remoteRetryBtn: Button
@@ -127,12 +128,13 @@ internal class RemoteTabViews {
 
         // State A: Offline / Sleeping WOL Wakeup Deck
         remoteOfflineDeck = ctx.makeObsidianDeck()
-        remoteOfflineDeck.addView(TextView(ctx).apply {
+        remoteOfflineTitle = TextView(ctx).apply {
             text = "尚未连接台式机"
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor(P.CABIN_TEXT))
-        })
+        }
+        remoteOfflineDeck.addView(remoteOfflineTitle)
         remoteOfflineHint = TextView(ctx).apply {
             text = "首次连接或手机 IP 变化时，请在电脑「手机遥控」确认地址。电脑休眠时可尝试一键唤醒。"
             textSize = 12.5f
