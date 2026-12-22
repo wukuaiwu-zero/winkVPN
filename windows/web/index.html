@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f5f6fb">
-  <title>WinkVPN 3.1.3 · Switch 加速</title>
+  <title>WinkVPN 3.2.0 · Switch 加速</title>
   <link rel="icon" href="/favicon.ico">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/css/themes.css">
@@ -30,7 +30,7 @@
 <header>
   <div class="wrap bar">
     <h1><svg width="33" height="32" viewBox="0 0 32 30" fill="none" aria-hidden="true"><path d="M3 6l5.8 18L16 10l5.8 14L29 6" stroke="currentColor" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="21" cy="5.8" r="2.8" fill="var(--right)"/></svg>WinkVPN</h1>
-    <small class="version">3.1.3</small>
+    <small class="version">3.2.0</small>
     <span id="host">正在连接</span>
     <button data-open="remote" class="local" aria-label="手机遥控"><i data-icon="phone"></i><span>手机遥控</span></button>
     <button data-open="diagnosis" aria-label="连接诊断"><i data-icon="pulse"></i><span>连接诊断</span></button>
@@ -235,7 +235,7 @@
   <p>主题保存在当前浏览器，电脑和手机可以分别设置。</p>
 </dialog>
 <dialog id="settings">
-  <h3>设置 <small>v3.1.3</small></h3>
+  <h3>设置 <small>v3.2.0</small></h3>
   <div class="local">
     <h4>订阅</h4><p id="source"></p>
     <form id="subscription">
@@ -268,6 +268,13 @@
     <button class="primary">保存网关设置</button>
   </form>
   <div class="local">
+    <h4>Switch 自动化</h4>
+    <form id="automation">
+      <label>主机上线时启动加速<input id="onConnect" type="checkbox"></label>
+      <p>先在上方选择并绑定设备。电脑保持运行，连续识别到主机后按已选线路启动。全局模式下暂停自动启动。</p>
+      <button class="primary">保存自动化</button>
+      <p id="automationNote" role="status"></p>
+    </form>
     <h4>Windows</h4>
     <label>开机静默自启<input type="checkbox" id="auto"></label>
     <button id="admin">以管理员身份重启</button>

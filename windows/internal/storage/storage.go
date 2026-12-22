@@ -14,13 +14,14 @@ import (
 
 // Settings holds persisted WinkVPN user settings and cached subscription nodes.
 type Settings struct {
-	Sessions      []Session `json:"sessions,omitempty"`
-	DownloadTag   string    `json:"download_tag,omitempty"`
-	SplitDownload bool      `json:"split_download,omitempty"`
-	ScenePreset   string    `json:"scene_preset,omitempty"`
-	Game          string    `json:"game,omitempty"`
-	AutoFailover  bool      `json:"auto_failover,omitempty"`
-	Favorites     []string  `json:"favorites,omitempty"`
+	Automation    Automation `json:"automation"`
+	Sessions      []Session  `json:"sessions,omitempty"`
+	DownloadTag   string     `json:"download_tag,omitempty"`
+	SplitDownload bool       `json:"split_download,omitempty"`
+	ScenePreset   string     `json:"scene_preset,omitempty"`
+	Game          string     `json:"game,omitempty"`
+	AutoFailover  bool       `json:"auto_failover,omitempty"`
+	Favorites     []string   `json:"favorites,omitempty"`
 
 	ConsoleMAC     string     `json:"console_mac,omitempty"`
 	TrustedIPs     []string   `json:"trusted_ips,omitempty"`
@@ -34,6 +35,10 @@ type Settings struct {
 	ClashAPIPort   int        `json:"clash_api_port"`
 	CustomSwitchIP string     `json:"custom_switch_ip,omitempty"`
 	LastUpdated    string     `json:"last_updated,omitempty"`
+}
+
+type Automation struct {
+	OnConnect bool `json:"on_connect"`
 }
 
 // Store manages thread-safe JSON persistence for Settings.

@@ -21,50 +21,54 @@ import (
 
 // Controller coordinates storage, sing-box runner, and Windows gateway manager.
 type Controller struct {
-	recovery    string
-	ops         sync.Mutex
-	probeMu     sync.Mutex
-	lastRoute   routeHint // protected by probeMu
-	lines       map[string]storage.Line
-	monitor     gateway.ConflictMonitor
-	health      *runner.Monitor
-	failNote    string
-	failWaiting bool
-	locked      bool
-	cooldown    time.Time
-	candidates  []backup
-	closing     bool
-	autoMu      sync.Mutex
-	autoChecked time.Time
-	autoEnabled bool
-	mu          sync.Mutex
-	pending     string
-	activeLAN   *gateway.NetInfo
-	store       *storage.Store
-	runner      *runner.Runner
-	gateway     *gateway.Manager
-	lastNAT     *stun.NATResult
-	dnsPortBusy bool
-	dnsNote     string
-	onState     func(running bool, node string)
-	onExit      func()
+	presence       consolePresence // protected by ops
+	automationNote string          // protected by mu
+	recovery       string
+	ops            sync.Mutex
+	probeMu        sync.Mutex
+	lastRoute      routeHint // protected by probeMu
+	lines          map[string]storage.Line
+	monitor        gateway.ConflictMonitor
+	health         *runner.Monitor
+	failNote       string
+	failWaiting    bool
+	locked         bool
+	cooldown       time.Time
+	candidates     []backup
+	closing        bool
+	autoMu         sync.Mutex
+	autoChecked    time.Time
+	autoEnabled    bool
+	mu             sync.Mutex
+	pending        string
+	activeLAN      *gateway.NetInfo
+	store          *storage.Store
+	runner         *runner.Runner
+	gateway        *gateway.Manager
+	lastNAT        *stun.NATResult
+	dnsPortBusy    bool
+	dnsNote        string
+	onState        func(running bool, node string)
+	onExit         func()
 }
 
 // StatusResponse is returned by /api/status and state-mutating endpoints.
 type StatusResponse struct {
-	Learned       map[string]string `json:"learned"`
-	QuickConfig   quickConfig       `json:"quick_config"`
-	Recovery      string            `json:"recovery_note,omitempty"`
-	Sessions      []storage.Session `json:"sessions,omitempty"`
-	Health        *runner.Health    `json:"health,omitempty"`
-	FailNote      string            `json:"failover_note,omitempty"`
-	Locked        bool              `json:"line_locked,omitempty"`
-	DownloadTag   string            `json:"download_tag,omitempty"`
-	SplitDownload bool              `json:"split_download,omitempty"`
-	ScenePreset   string            `json:"scene_preset,omitempty"`
-	Game          string            `json:"game,omitempty"`
-	AutoFailover  bool              `json:"auto_failover,omitempty"`
-	Favorites     []string          `json:"favorites,omitempty"`
+	Automation     storage.Automation `json:"automation"`
+	AutomationNote string             `json:"automation_note,omitempty"`
+	Learned        map[string]string  `json:"learned"`
+	QuickConfig    quickConfig        `json:"quick_config"`
+	Recovery       string             `json:"recovery_note,omitempty"`
+	Sessions       []storage.Session  `json:"sessions,omitempty"`
+	Health         *runner.Health     `json:"health,omitempty"`
+	FailNote       string             `json:"failover_note,omitempty"`
+	Locked         bool               `json:"line_locked,omitempty"`
+	DownloadTag    string             `json:"download_tag,omitempty"`
+	SplitDownload  bool               `json:"split_download,omitempty"`
+	ScenePreset    string             `json:"scene_preset,omitempty"`
+	Game           string             `json:"game,omitempty"`
+	AutoFailover   bool               `json:"auto_failover,omitempty"`
+	Favorites      []string           `json:"favorites,omitempty"`
 
 	Conflicts       []gateway.Conflict   `json:"conflicts,omitempty"`
 	Running         bool                 `json:"running"`
@@ -132,6 +136,7 @@ func (c *Controller) Status() StatusResponse {
 	c.mu.Lock()
 	var natCopy *stun.NATResult
 	active := c.activeLAN
+	automationNote := c.automationNote
 	var health *runner.Health
 	var note string
 	var locked bool
@@ -183,6 +188,7 @@ func (c *Controller) Status() StatusResponse {
 		switchDNS = ""
 	}
 	return StatusResponse{
+		Automation: st.Automation, AutomationNote: automationNote,
 		Learned:     learnedRoutes(st),
 		QuickConfig: quickConfigFor(st),
 		Recovery:    c.recovery,
@@ -387,6 +393,7 @@ func (c *Controller) startBoostLocked() error {
 	c.mu.Lock()
 	c.lastNAT = nil
 	c.activeLAN = &netInfo
+	c.presence.suppress(time.Now())
 	c.dnsPortBusy = dnsPortBusy
 	c.dnsNote = dnsNote
 	c.locked = false

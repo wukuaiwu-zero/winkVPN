@@ -98,6 +98,10 @@ func main() {
 		}
 	}, shutdown)
 
+	automationCtx, stopAutomation := context.WithCancel(context.Background())
+	defer stopAutomation()
+	go ctrl.WatchConsole(automationCtx)
+
 	httpSrv := &http.Server{
 		Handler: ctrl.Handler(),
 	}

@@ -24,6 +24,7 @@ import (
 func (c *Controller) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/remote", c.remoteAccess)
+	mux.HandleFunc("POST /api/automation", c.configureAutomation)
 	mux.HandleFunc("POST /api/diagnosis/check", c.diagnostics)
 	mux.HandleFunc("POST /api/diagnosis/firewall", c.diagnostics)
 	mux.HandleFunc("GET /api/lan/devices", func(w http.ResponseWriter, r *http.Request) {
@@ -337,6 +338,10 @@ func (c *Controller) Handler() http.Handler {
 			}
 			if body.CustomSwitchIP != nil {
 				if body.ConsoleMAC != "" || s.CustomSwitchIP != *body.CustomSwitchIP {
+					if s.ConsoleMAC != body.ConsoleMAC {
+						s.Automation = storage.Automation{}
+						c.presence = consolePresence{}
+					}
 					s.ConsoleMAC = body.ConsoleMAC
 				}
 				s.CustomSwitchIP = *body.CustomSwitchIP

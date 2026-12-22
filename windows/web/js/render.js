@@ -226,6 +226,7 @@ function renderDetails(s) {
   $('update').textContent = s.has_subscription ? '更新订阅' : '导入订阅';
   $('admin').hidden = net.is_admin || net.platform !== 'windows';
   $('auto').checked = s.auto_start;
+  $('automationNote').textContent = s.automation_note || (s.console_bound ? '已绑定主机 MAC' : '尚未绑定主机');
   $('auto').disabled = busy || offline;
   all('#gateway input,#gateway select,#gateway button,#subscription input,#subscription button').forEach(
     (el) => (el.disabled = s.running || busy || offline),

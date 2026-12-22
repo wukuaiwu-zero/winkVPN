@@ -295,6 +295,7 @@ function openSheet(id) {
   $(id).showModal();
   $(id).scrollTop = 0;
   if (id === 'settings') {
+    $('onConnect').checked = !!statusData.automation?.on_connect;
     $('devices').replaceChildren();
     $('mode').value = statusData.mode;
     openStrategy(statusData);
@@ -348,6 +349,10 @@ $('gateway').onsubmit = async (e) => {
     },
     '网关设置已保存',
   );
+};
+$('automation').onsubmit = async (event) => {
+  event.preventDefault();
+  await change('automation', { on_connect: $('onConnect').checked }, '自动化设置已保存');
 };
 $('auto').onchange = () => change('autostart', { enabled: $('auto').checked }, '自启设置已更新');
 $('admin').onclick = () => change('elevate', {}, '请在 Windows 中确认授权');
