@@ -14,6 +14,8 @@ import (
 // ConsoleStats samples ongoing proxied connections. Short transfers between
 // polls are deliberately omitted instead of attributing PC traffic to a console.
 type ConsoleStats struct {
+	MatchPinned    bool `json:"match_pinned,omitempty"`
+	udpRun         int
 	DownloadActive int                 `json:"download_active"`
 	Bytes          int64               `json:"bytes"`
 	Average        int64               `json:"average_bps"`
@@ -109,6 +111,11 @@ func measureConsole(ip string, rows []connection, previous map[string]counters, 
 // must never share writable backing arrays with the sampling goroutine.
 func (s *ConsoleStats) record(now time.Time, previous *ConsoleStats) {
 	if previous != nil {
+		s.MatchPinned = previous.MatchPinned
+		gap := now.UnixMilli() - previous.LastUDP
+		if previous.UDP > 0 && gap > 0 && gap <= 2500 {
+			s.udpRun = previous.udpRun
+		}
 		s.LastActive = previous.LastActive
 		s.LastUDP = previous.LastUDP
 		s.measured += previous.measured
@@ -130,6 +137,9 @@ func (s *ConsoleStats) record(now time.Time, previous *ConsoleStats) {
 		s.History = slices.Clone(previous.History[from:])
 	}
 	if s.UDP > 0 {
+		s.udpRun++
+		// Keep a sustained multiplayer flow pinned through lobby/loading gaps.
+		s.MatchPinned = s.MatchPinned || s.udpRun >= 8
 		s.LastUDP = now.UnixMilli()
 	}
 	if s.Active > 0 {

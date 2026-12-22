@@ -62,7 +62,7 @@ func bestBackup(st storage.Settings, candidates []backup, now time.Time) string 
 
 // Keep the line pinned across short gaps between lobby and match connections.
 func udpProtected(stats *runner.ConsoleStats) bool {
-	return stats != nil && (stats.UDP > 0 || stats.LastUDP > 0 && time.Since(time.UnixMilli(stats.LastUDP)) < time.Minute)
+	return stats != nil && (stats.MatchPinned || stats.UDP > 0 || stats.LastUDP > 0 && time.Since(time.UnixMilli(stats.LastUDP)) < time.Minute)
 }
 
 func (c *Controller) tryBackup(m *runner.Monitor) {
@@ -82,7 +82,7 @@ func (c *Controller) tryBackup(m *runner.Monitor) {
 	tag := bestBackup(st, c.candidates, time.Now())
 	msg := ""
 	if stats := c.runner.Console(); stats == nil || udpProtected(stats) {
-		msg = "主机 UDP 活跃或采样未就绪，已保留当前线路。"
+		msg = "联机保护生效或采样未就绪，已保留当前线路。"
 	} else if tag == "" {
 		msg = "缺少近期通过 UDP 检测的同地区备选，请用联机智能推荐检测。"
 	}

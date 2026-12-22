@@ -5,6 +5,29 @@ import (
 	"time"
 )
 
+func TestPinMultiplayerAcrossLobby(t *testing.T) {
+	now := time.Now()
+	var prev *ConsoleStats
+	for i := 0; i < 8; i++ {
+		s := &ConsoleStats{UDP: 1}
+		s.record(now.Add(time.Duration(i)*time.Second), prev)
+		if s.MatchPinned != (i == 7) {
+			t.Fatalf("pinned at sample %d", i)
+		}
+		prev = s
+	}
+	lobby := &ConsoleStats{}
+	lobby.record(now.Add(4*time.Minute), prev)
+	if !lobby.MatchPinned {
+		t.Fatal("lost match protection")
+	}
+	start := &ConsoleStats{UDP: 1}
+	start.record(now, nil)
+	if start.MatchPinned {
+		t.Fatal("pin leaked across runs")
+	}
+}
+
 func TestConsoleTraffic(t *testing.T) {
 	const ip = "192.168.1.210"
 	rows := []connection{
