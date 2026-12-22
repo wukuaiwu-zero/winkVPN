@@ -15,6 +15,8 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -39,6 +41,8 @@ internal class RemoteTabController(
     private var wakeJob: Job? = null
     private var wakeMessage: OfflineNotice? = null
     private var isBusyAction = false
+    private var quickJob: Job? = null
+    private var quickResult: String? = null
 
     fun buildView(): ScrollView {
         return views.build(
@@ -49,6 +53,7 @@ internal class RemoteTabController(
                     applyConfigVisibility(true)
                 },
                 onSaveConfig = { saveConfigAndConnect() },
+                onQuick = { quickAction() },
                 onWake = { triggerWol() },
                 onRetry = {
                     if (wakeJob?.isActive != true) wakeMessage = null
@@ -66,9 +71,7 @@ internal class RemoteTabController(
                     renderNodes()
                 },
                 onTestSpeed = { testAllNodes() },
-                onSleep = {
-                    confirmPower("立即休眠", "台式机将进入睡眠并断开连接。请先确认主板和有线网卡已启用网络唤醒。", "sleep")
-                },
+                onSleep = { confirmSleep() },
                 onShutdown = {
                     confirmPower("60 秒后关机", "将开始 60 秒倒计时关机；倒计时内可点击「取消关机」撤回。", "shutdown")
                 },
@@ -97,6 +100,7 @@ internal class RemoteTabController(
             remoteConfigExpanded = true
         }
         applyConfigVisibility(false)
+        renderQuick()
     }
 
     fun startPolling() {
@@ -114,6 +118,7 @@ internal class RemoteTabController(
         pollingJob = null
         statusJob?.cancel()
         statusJob = null
+        cancelQuick()
         resetWake()
     }
 
@@ -130,6 +135,97 @@ internal class RemoteTabController(
         views.remoteOfflineTitle.text = notice.title
         views.remoteOfflineHint.text = notice.hint
         views.remoteWakeBtn.visibility = if (notice.canWake) View.VISIBLE else View.GONE
+        renderQuick()
+    }
+
+    private fun renderQuick() {
+        if (quickJob != null) return
+        val st = remoteStatus?.takeIf { remoteOnline }
+        val manualWake = wakeMessage?.canWake == false
+        views.quickPanel.visibility = if (currentHost().isBlank() || manualWake ||
+            (st == null && views.remoteWakeBtn.visibility == View.GONE)) View.GONE else View.VISIBLE
+        views.quickButton.isEnabled = true
+        views.quickButton.text = when {
+            st == null -> "唤醒并加速 Switch"
+            st.running -> "停止加速并睡眠"
+            else -> "智能选线并加速"
+        }
+        views.quickHint.text = quickResult ?: when {
+            st == null -> "电脑响应后，沿用已保存的模式自动选线。请保持此页打开。"
+            st.running -> "停止当前线路并恢复电脑网络，完成后再睡眠。"
+            st.mode == "download_proxy" -> "轻量下载 · 比较 HTTP 连通性、延迟和历史下载速度。"
+            st.mode == "global_rule" -> "全局分流 · 按 UDP 联机质量选线，也会影响电脑流量。"
+            else -> "主机网关 · 按 UDP 响应率、延迟和抖动选线。"
+        }
+    }
+
+    private fun finishQuick() {
+        quickJob = null
+        views.quickPanel.keepScreenOn = false
+        views.remoteConfigToggleBtn.isEnabled = true
+        views.remoteOnlineWrap.visibility = if (remoteOnline) View.VISIBLE else View.GONE
+        views.remoteOfflineDeck.visibility = if (remoteOnline) View.GONE else View.VISIBLE
+        renderQuick()
+    }
+
+    private fun cancelQuick() {
+        val job = quickJob ?: return
+        // Once the start request has been issued only a fresh status can confirm its outcome.
+        quickResult = if (views.quickButton.isEnabled) "已取消自动启动。" else "启动请求已发出，请核对当前状态。"
+        finishQuick()
+        job.cancel()
+    }
+
+    private fun quickAction() {
+        if (quickJob != null) {
+            if (views.quickButton.isEnabled) cancelQuick()
+            return
+        }
+        if (isBusyAction || currentHost().isBlank()) return
+        if (remoteOnline && remoteStatus?.running == true) {
+            confirmSleep()
+            return
+        }
+        val target = RemoteClient.quickTarget(currentHost(), currentPort(), currentMac())
+        statusJob?.cancel()
+        resetWake()
+        remoteConfigExpanded = false
+        applyConfigVisibility(false)
+        views.quickPanel.keepScreenOn = true
+        views.remoteConfigToggleBtn.isEnabled = false
+        views.remoteOnlineWrap.visibility = View.GONE
+        views.remoteOfflineDeck.visibility = View.GONE
+        quickResult = null
+        val job = activity.lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val st = quickBoost(target) { text, cancellable ->
+                    views.quickHint.text = text
+                    views.quickButton.isEnabled = cancellable
+                    views.quickButton.text = if (cancellable) "取消自动启动" else "正在启动…"
+                }
+                remoteStatus = st
+                setOnline(true)
+                renderState(st)
+                views.remoteOrbital.triggerSurge()
+                activity.toast("加速运行中 · ${st.selectedTag}")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                quickResult = when (error) {
+                    is RemoteHttpException -> if (error.code == 403) connectionNotice(error).hint else error.message
+                    is java.io.IOException -> "连接中断，请核对当前状态后重试。"
+                    else -> error.message ?: "未能完成智能加速，请重试。"
+                }
+                activity.toast(quickResult ?: "未能完成智能加速，请重试。")
+            } finally {
+                if (quickJob == coroutineContext[Job]) {
+                    finishQuick()
+                    pollOnce()
+                }
+            }
+        }
+        quickJob = job
+        job.start()
     }
 
     private fun currentHost(): String = prefs.getString("pc_ip", "").orEmpty().trim()
@@ -156,6 +252,7 @@ internal class RemoteTabController(
         }
         statusJob?.cancel()
         resetWake()
+        quickResult = null
         setOnline(false)
         prefs.edit()
             .putString("pc_ip", ip)
@@ -169,7 +266,7 @@ internal class RemoteTabController(
     }
 
     private fun pollOnce() {
-        if (statusJob?.isActive == true) return
+        if (quickJob != null || statusJob?.isActive == true) return
         val host = currentHost()
         val port = currentPort()
         if (host.isBlank()) {
@@ -196,6 +293,7 @@ internal class RemoteTabController(
     private fun setOnline(online: Boolean) {
         if (remoteOnline == online && (views.remoteOfflineDeck.visibility == if (online) View.GONE else View.VISIBLE)) return
         remoteOnline = online
+        if (!online) quickResult = null
         views.remoteOfflineDeck.visibility = if (online) View.GONE else View.VISIBLE
         views.remoteOnlineWrap.visibility = if (online) View.VISIBLE else View.GONE
         views.remoteTargetDot.background = GradientDrawable().apply {
@@ -215,6 +313,7 @@ internal class RemoteTabController(
             activity.toast("请先填写台式机 MAC 地址")
             return
         }
+        quickResult = null
         wakeJob = activity.lifecycleScope.launch {
             wakeMessage = OfflineNotice("正在发送唤醒包", "请保持手机连接局域网。", false).also(::showNotice)
             val res = withContext(Dispatchers.IO) { runCatching { WolSender.sendMagicPacket(mac, host) } }
@@ -237,6 +336,8 @@ internal class RemoteTabController(
     }
 
     private fun renderState(st: RemoteStatus) {
+        if (st.running) quickResult = null
+        renderQuick()
         val lite = st.mode == "download_proxy"
         val cur = st.nodes.firstOrNull { it.tag == st.selectedTag }
         if (cur != null) {
@@ -266,7 +367,7 @@ internal class RemoteTabController(
             views.remoteBoostBtn.setTextColor(Color.parseColor(P.BOOST_ON_TEXT))
             views.remoteBoostBtn.background = activity.rippleSurface(P.BOOST_ON_BG, null, "#33FFFFFF", 16f)
         } else {
-            views.remoteBoostBtn.text = "开启 Switch 加速"
+            views.remoteBoostBtn.text = "按当前线路启动"
             views.remoteBoostBtn.setTextColor(Color.parseColor(P.ON_CYAN))
             views.remoteBoostBtn.background = activity.rippleSurface(P.CYAN, null, "#33FFFFFF", 16f)
         }
@@ -501,6 +602,26 @@ internal class RemoteTabController(
         }
     }
 
+    private fun confirmSleep() {
+        val st = remoteStatus ?: return
+        if (!remoteOnline || isBusyAction || quickJob != null) return
+        if (st.quickConfig.isBlank() && st.running) {
+            activity.toast("请更新电脑版或先手动停止加速。")
+            return
+        }
+        val title = if (st.running) "停止加速并睡眠" else "让电脑睡眠"
+        val tip = if (!st.running) "电脑将进入睡眠，之后可用手机唤醒。" else {
+            val step = if (st.mode == "download_proxy") "关闭 Switch 代理" else "将 Switch 切回日常 Wi-Fi"
+            "请先保存进度，$step。网络恢复失败时电脑会保持开机。"
+        }
+        AlertDialog.Builder(activity).setTitle(title).setMessage(tip)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("确认") { _, _ ->
+                if (st.quickConfig.isBlank()) sendPowerAction("sleep", "已发送睡眠请求")
+                else sendPowerAction("stop-and-sleep", "已发送睡眠请求", st.startedAt)
+            }.show()
+    }
+
     private fun confirmPower(title: String, msg: String, action: String) {
         AlertDialog.Builder(activity)
             .setTitle(title)
@@ -512,11 +633,11 @@ internal class RemoteTabController(
             .show()
     }
 
-    private fun sendPowerAction(action: String, okToast: String) {
+    private fun sendPowerAction(action: String, okToast: String, startedAt: Long? = null) {
         val host = currentHost()
         val port = currentPort()
         activity.lifecycleScope.launch {
-            val res = withContext(Dispatchers.IO) { runCatching { RemoteClient.sendPower(host, port, action) } }
+            val res = withContext(Dispatchers.IO) { runCatching { RemoteClient.sendPower(host, port, action, startedAt) } }
             res.onSuccess { activity.toast(okToast) }
                 .onFailure { activity.toast(it.message ?: "电源指令发送失败") }
         }

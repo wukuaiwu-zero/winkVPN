@@ -113,6 +113,7 @@ func (c *Controller) Handler() http.Handler {
 	})
 
 	mux.HandleFunc("POST /api/node/smart-select", c.smartSelect)
+	mux.HandleFunc("POST /api/boost/quick-start", c.quickStart)
 	mux.HandleFunc("/api/boost/start", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -420,13 +421,23 @@ func (c *Controller) Handler() http.Handler {
 			return
 		}
 		var body struct {
-			Action string `json:"action"`
+			Action    string `json:"action"`
+			StartedAt *int64 `json:"started_at"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeErr(w, http.StatusBadRequest, "参数格式错误")
 			return
 		}
-		if err := gateway.PowerControl(body.Action); err != nil {
+		if body.Action == "stop-and-sleep" {
+			if body.StartedAt == nil {
+				writeErr(w, 400, "缺少待停止的加速会话")
+				return
+			}
+			if err := c.stopAndSleep(*body.StartedAt, gateway.PowerControl); err != nil {
+				writeErr(w, 409, err.Error())
+				return
+			}
+		} else if err := gateway.PowerControl(body.Action); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -571,7 +582,7 @@ func (c *Controller) authorize(next http.Handler) http.Handler {
 		}
 		if !isLoopbackClient(r.RemoteAddr) {
 			switch r.URL.Path {
-			case "/api/status", "/api/node/smart-select", "/api/boost/start", "/api/boost/stop", "/api/node/select", "/api/node/test-delay", "/api/node/test-nat", "/api/settings", "/api/power":
+			case "/api/status", "/api/node/smart-select", "/api/boost/start", "/api/boost/quick-start", "/api/boost/stop", "/api/node/select", "/api/node/test-delay", "/api/node/test-nat", "/api/settings", "/api/power":
 			default:
 				writeErr(w, 403, "请在电脑端操作")
 				return

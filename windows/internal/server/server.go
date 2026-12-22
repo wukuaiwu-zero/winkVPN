@@ -51,6 +51,7 @@ type Controller struct {
 
 // StatusResponse is returned by /api/status and state-mutating endpoints.
 type StatusResponse struct {
+	QuickConfig   quickConfig       `json:"quick_config"`
 	Recovery      string            `json:"recovery_note,omitempty"`
 	Sessions      []storage.Session `json:"sessions,omitempty"`
 	Health        *runner.Health    `json:"health,omitempty"`
@@ -173,8 +174,9 @@ func (c *Controller) Status() StatusResponse {
 		switchDNS = ""
 	}
 	return StatusResponse{
-		Recovery: c.recovery,
-		Sessions: st.Sessions,
+		QuickConfig: quickConfigFor(st),
+		Recovery:    c.recovery,
+		Sessions:    st.Sessions,
 		// Use the same TUN-intercepted destination before and after startup.
 		// Existing clients can still use the LAN listener when it is available.
 		DownloadTag:     st.DownloadTag,
@@ -238,6 +240,10 @@ func checkListeners(st storage.Settings, lan string) error {
 func (c *Controller) StartBoost() error {
 	c.ops.Lock()
 	defer c.ops.Unlock()
+	return c.startBoostLocked()
+}
+
+func (c *Controller) startBoostLocked() error {
 	if c.closing {
 		return errors.New("WinkVPN 正在退出")
 	}

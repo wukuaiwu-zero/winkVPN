@@ -61,8 +61,8 @@ jobs:
           chmod +x android/scripts/prepare-core.sh
           ./android/scripts/prepare-core.sh
 
-      - name: Build Android Debug APK
-        run: gradle -p android assembleDebug --no-daemon
+      - name: Test and build Android Debug APK
+        run: gradle -p android testDebugUnitTest assembleDebug --no-daemon
 
       - name: Stage APK artifact
         run: |

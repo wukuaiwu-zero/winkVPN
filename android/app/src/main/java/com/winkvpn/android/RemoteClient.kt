@@ -1,5 +1,7 @@
 package com.winkvpn.android
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStreamWriter
@@ -45,10 +47,31 @@ data class RemoteStatus(
     val consoleSeen: Boolean = false,
     val locked: Boolean = false,
     val warning: String = "",
-    val downloadTag: String = ""
+    val downloadTag: String = "",
+    val quickConfig: String = "",
+    val favorites: Set<String> = emptySet()
 )
 
 object RemoteClient {
+
+    internal fun quickTarget(host: String, port: Int, mac: String) = object : QuickTarget {
+        override suspend fun status() = withContext(Dispatchers.IO) { fetchStatus(host, port) }
+
+        override suspend fun wake() = withContext(Dispatchers.IO) {
+            check(mac.isNotBlank()) { "请先配置电脑的有线网卡 MAC 地址。" }
+            WolSender.sendMagicPacket(mac, host)
+        }
+
+        override suspend fun recommend(scene: String, tags: List<String>) = withContext(Dispatchers.IO) {
+            val body = JSONObject().put("scene", scene).put("tags", JSONArray(tags))
+            requestJson(host, port, "POST", "/api/node/smart-select", body, 75_000).optString("best")
+        }
+
+        override suspend fun start(snapshot: RemoteStatus, tag: String) = withContext(Dispatchers.IO) {
+            val body = JSONObject().put("expected", JSONObject(snapshot.quickConfig)).put("tag", tag)
+            parseStatus(requestJson(host, port, "POST", "/api/boost/quick-start", body, 25_000))
+        }
+    }
 
     fun fetchStatus(host: String, port: Int): RemoteStatus {
         val root = requestJson(host, port, "GET", "/api/status", null, readTimeout = 4000)
@@ -91,9 +114,10 @@ object RemoteClient {
         return parseStatus(root)
     }
 
-    fun sendPower(host: String, port: Int, action: String) {
+    fun sendPower(host: String, port: Int, action: String, startedAt: Long? = null) {
         val body = JSONObject().put("action", action)
-        requestJson(host, port, "POST", "/api/power", body, readTimeout = 6000)
+        if (startedAt != null) body.put("started_at", startedAt)
+        requestJson(host, port, "POST", "/api/power", body, readTimeout = if (startedAt == null) 6000 else 20_000)
     }
 
     private fun requestJson(
@@ -183,7 +207,10 @@ object RemoteClient {
             null
         }
 
+        val favorites = root.optJSONArray("favorites")
         return RemoteStatus(
+            quickConfig = root.optJSONObject("quick_config")?.toString().orEmpty(),
+            favorites = (0 until (favorites?.length() ?: 0)).mapNotNull { favorites?.optString(it) }.toSet(),
             running = root.optBoolean("running", false),
             startedAt = root.optLong("started_at", 0L),
             selectedTag = root.optString("selected_tag"),

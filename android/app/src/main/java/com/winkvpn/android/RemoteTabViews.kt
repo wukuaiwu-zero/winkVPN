@@ -18,6 +18,7 @@ internal class RemoteTabViews {
     internal data class Callbacks(
         val onToggleConfig: () -> Unit,
         val onSaveConfig: () -> Unit,
+        val onQuick: () -> Unit,
         val onWake: () -> Unit,
         val onRetry: () -> Unit,
         val onToggleMode: () -> Unit,
@@ -35,6 +36,9 @@ internal class RemoteTabViews {
     lateinit var remoteTargetTitle: TextView
     lateinit var remoteConfigToggleBtn: Button
     lateinit var remoteConfigCard: LinearLayout
+    lateinit var quickPanel: LinearLayout
+    lateinit var quickButton: Button
+    lateinit var quickHint: TextView
     lateinit var pcIpInput: EditText
     lateinit var pcPortInput: EditText
     lateinit var pcMacInput: EditText
@@ -126,6 +130,20 @@ internal class RemoteTabViews {
             bottomMargin = ctx.dp(12)
         })
 
+        quickPanel = ctx.makeWhiteCard()
+        quickButton = ctx.makeSolidButton("唤醒并加速 Switch", P.SOLID_BTN_BG, P.SOLID_BTN_TEXT, 48, cb.onQuick)
+        quickPanel.addView(quickButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(48)))
+        quickHint = TextView(ctx).apply {
+            textSize = 12.5f
+            setTextColor(Color.parseColor(P.TEXT_SEC))
+            setPadding(0, ctx.dp(9), 0, 0)
+            setLineSpacing(ctx.dp(2).toFloat(), 1f)
+        }
+        quickPanel.addView(quickHint)
+        content.addView(quickPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = ctx.dp(12)
+        })
+
         // State A: Offline / Sleeping WOL Wakeup Deck
         remoteOfflineDeck = ctx.makeObsidianDeck()
         remoteOfflineTitle = TextView(ctx).apply {
@@ -143,7 +161,7 @@ internal class RemoteTabViews {
             setPadding(0, ctx.dp(6), 0, ctx.dp(18))
         }
         remoteOfflineDeck.addView(remoteOfflineHint)
-        remoteWakeBtn = ctx.makeSolidButton("一键唤醒台式机 (WOL)", P.CYAN, P.ON_CYAN, 50, cb.onWake)
+        remoteWakeBtn = ctx.makeSolidButton("仅唤醒台式机 (WOL)", P.CYAN, P.ON_CYAN, 50, cb.onWake)
         remoteRetryBtn = ctx.makeSolidButton("立即重连", P.CABIN_WELL, P.CABIN_TEXT, 44, cb.onRetry)
         remoteOfflineDeck.addView(remoteWakeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(50)).apply {
             bottomMargin = ctx.dp(10)
@@ -368,7 +386,7 @@ internal class RemoteTabViews {
             orientation = LinearLayout.HORIZONTAL
             isBaselineAligned = false
         }
-        val sleepBtn = ctx.makeSolidButton("立即休眠", P.WELL, P.TEXT, 42, cb.onSleep)
+        val sleepBtn = ctx.makeSolidButton("睡眠", P.WELL, P.TEXT, 42, cb.onSleep)
         val shutdownBtn = ctx.makeSolidButton("60秒关机", P.CORAL_SOFT, P.CORAL_INK, 42, cb.onShutdown)
         val cancelBtn = ctx.makeSolidButton("取消关机", P.WELL, P.TEXT, 42, cb.onCancelShutdown)
         pRow.addView(sleepBtn, LinearLayout.LayoutParams(0, ctx.dp(42), 1f).apply { rightMargin = ctx.dp(7) })
