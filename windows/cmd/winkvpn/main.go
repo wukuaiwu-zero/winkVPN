@@ -108,6 +108,11 @@ func main() {
 	}()
 
 	if !*noTray {
+		go func() {
+			if err := gateway.RepairLogonLimit(); err != nil {
+				log.Print(err)
+			}
+		}()
 		tr = tray.Start(tray.Callbacks{
 			DataDir: dataDir,
 			OnOpenWindow: func() {

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -437,6 +438,38 @@ func SetAutoStart(enabled bool) error {
 	hideCmd(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("创建开机自启计划任务失败: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return RepairLogonLimit()
+}
+
+// Only migrate the exact tray action installed by this copy of WinkVPN.
+const repairLogonTask = `
+$ErrorActionPreference='Stop'
+$t = Get-ScheduledTask -TaskPath '\' -TaskName 'WinkVPN' -ErrorAction SilentlyContinue
+if (!$t -or $t.Actions.Count -ne 1 -or $t.Triggers.Count -ne 1) { return }
+if ($t.Triggers[0].CimClass.CimClassName -ne 'MSFT_TaskLogonTrigger' -or
+    $t.Actions[0].Execute.Trim('"') -ne $env:WINK_TRAY_EXE -or
+    $t.Actions[0].Arguments -ne '--minimized' -or
+    $t.Settings.ExecutionTimeLimit -notin @('PT72H','P3D')) { return }
+$t.Settings.ExecutionTimeLimit='PT0S'
+$result = Set-ScheduledTask -TaskPath '\' -TaskName 'WinkVPN' -Settings $t.Settings
+if ($result.Settings.ExecutionTimeLimit -ne 'PT0S') { throw 'Task duration not updated' }
+`
+
+func RepairLogonLimit() error {
+	if !IsAdmin() || !IsAutoStartEnabled() {
+		return nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-Command", repairLogonTask)
+	cmd.Env = append(os.Environ(), "WINK_TRAY_EXE="+exe)
+	hideCmd(cmd)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("更新登录任务运行时限失败: %w", err)
 	}
 	return nil
 }

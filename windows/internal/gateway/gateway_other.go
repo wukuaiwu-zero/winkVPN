@@ -79,6 +79,8 @@ func (m *Manager) EnableTunForwarding(isAlive func() bool) error {
 
 func (m *Manager) Cleanup() error { return nil }
 
+func RepairLogonLimit() error { return nil }
+
 func IsAutoStartEnabled() bool {
 	return false
 }
