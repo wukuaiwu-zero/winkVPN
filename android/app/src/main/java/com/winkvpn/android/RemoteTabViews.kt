@@ -19,6 +19,7 @@ internal class RemoteTabViews {
         val onToggleConfig: () -> Unit,
         val onSaveConfig: () -> Unit,
         val onQuick: () -> Unit,
+        val onWatch: () -> Unit,
         val onWake: () -> Unit,
         val onRetry: () -> Unit,
         val onToggleMode: () -> Unit,
@@ -39,6 +40,7 @@ internal class RemoteTabViews {
     lateinit var quickPanel: LinearLayout
     lateinit var quickButton: Button
     lateinit var quickHint: TextView
+    lateinit var watchButton: Button
     lateinit var pcIpInput: EditText
     lateinit var pcPortInput: EditText
     lateinit var pcMacInput: EditText
@@ -140,6 +142,11 @@ internal class RemoteTabViews {
             setLineSpacing(ctx.dp(2).toFloat(), 1f)
         }
         quickPanel.addView(quickHint)
+        watchButton = ctx.makeSolidButton("下载后睡眠", P.WELL, P.TEXT, 42, cb.onWatch)
+        watchButton.visibility = View.GONE
+        quickPanel.addView(watchButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(42)).apply {
+            topMargin = ctx.dp(10)
+        })
         content.addView(quickPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = ctx.dp(12)
         })

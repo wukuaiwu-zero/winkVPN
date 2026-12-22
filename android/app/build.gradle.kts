@@ -11,8 +11,8 @@ android {
         applicationId = "com.winkvpn.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "3.2.1"
+        versionCode = 20
+        versionName = "3.2.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

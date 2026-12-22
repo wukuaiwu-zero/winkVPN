@@ -26,6 +26,7 @@ func (c *Controller) Handler() http.Handler {
 	mux.HandleFunc("/api/remote", c.remoteAccess)
 	mux.HandleFunc("POST /api/automation", c.configureAutomation)
 	mux.HandleFunc("POST /api/automation/cancel", c.cancelIdle)
+	mux.HandleFunc("POST /api/automation/download", c.watchDownload)
 	mux.HandleFunc("POST /api/diagnosis/check", c.diagnostics)
 	mux.HandleFunc("POST /api/diagnosis/firewall", c.diagnostics)
 	mux.HandleFunc("GET /api/lan/devices", func(w http.ResponseWriter, r *http.Request) {
@@ -588,7 +589,7 @@ func (c *Controller) authorize(next http.Handler) http.Handler {
 		}
 		if !isLoopbackClient(r.RemoteAddr) {
 			switch r.URL.Path {
-			case "/api/status", "/api/automation/cancel", "/api/node/smart-select", "/api/boost/start", "/api/boost/quick-start", "/api/boost/stop", "/api/node/select", "/api/node/test-delay", "/api/node/test-nat", "/api/settings", "/api/power":
+			case "/api/status", "/api/automation/cancel", "/api/automation/download", "/api/node/smart-select", "/api/boost/start", "/api/boost/quick-start", "/api/boost/stop", "/api/node/select", "/api/node/test-delay", "/api/node/test-nat", "/api/settings", "/api/power":
 			default:
 				writeErr(w, 403, "请在电脑端操作")
 				return

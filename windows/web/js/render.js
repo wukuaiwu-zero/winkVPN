@@ -235,8 +235,10 @@ function renderDetails(s) {
 }
 function render() {
   const s = statusData;
-  $('idleNotice').hidden = offline || !s?.idle_seconds;
-  if (s?.idle_seconds) $('idleMessage').textContent = '主机空闲，' + s.idle_seconds + ' 秒后停止加速';
+  $('idleNotice').hidden = offline || !(s?.idle_seconds || s?.download_watch);
+  if (s?.idle_seconds || s?.download_watch) $('idleMessage').textContent = s.idle_seconds
+    ? '主机空闲，' + s.idle_seconds + ' 秒后停止加速' + (s.download_watch ? '并睡眠' : '')
+    : '手机下载守候中 · 电脑正在检测主机流量';
   const game = scene === 'game';
   all('[data-scene]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.scene === scene));
   $('boost').disabled = offline || busy;

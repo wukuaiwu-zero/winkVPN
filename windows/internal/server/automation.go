@@ -101,7 +101,7 @@ func (c *Controller) automationTick(now time.Time) {
 	st := c.store.Get()
 	if c.runner.IsRunning() {
 		c.presence.suppress(now)
-		if st.Automation.StopIdle && st.Mode != config.ModeGlobalRule {
+		if (st.Automation.StopIdle || c.idle.phone) && st.Mode != config.ModeGlobalRule {
 			c.watchIdle(now)
 		}
 		return

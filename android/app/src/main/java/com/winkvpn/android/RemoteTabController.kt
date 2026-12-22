@@ -52,6 +52,7 @@ internal class RemoteTabController(
                 },
                 onSaveConfig = { saveConfigAndConnect() },
                 onQuick = { quickAction() },
+                onWatch = { watchDownload() },
                 onWake = { triggerWol() },
                 onRetry = {
                     if (wakeJob?.isActive != true) wakeMessage = null
@@ -140,6 +141,13 @@ internal class RemoteTabController(
     private fun renderQuick() {
         if (QuickService.state.value.busy) return
         val st = remoteStatus?.takeIf { remoteOnline }
+        views.watchButton.visibility = if (st?.running == true && (st.mode == "download_proxy" || st.idleSeconds > 0)) View.VISIBLE else View.GONE
+        views.watchButton.text = when {
+            st == null -> ""
+            st.idleSeconds > 0 -> "取消倒计时 · ${st.idleSeconds} 秒"
+            st.downloadWatch -> "正在守候 · 取消睡眠"
+            else -> "下载结束后睡眠"
+        }
         val manualWake = wakeMessage?.canWake == false
         views.quickPanel.visibility = if (currentHost().isBlank() || manualWake ||
             (st == null && views.remoteWakeBtn.visibility == View.GONE)) View.GONE else View.VISIBLE
@@ -160,6 +168,7 @@ internal class RemoteTabController(
 
     private fun displayQuick(state: QuickState) {
         if (state.busy) {
+            views.watchButton.visibility = View.GONE
             statusJob?.cancel()
             resetWake()
             remoteConfigExpanded = false
@@ -574,6 +583,37 @@ internal class RemoteTabController(
             views.remoteTestSpeedBtn.text = "测 HTTP"
             activity.toast("已完成 ${targets.size} 个节点的 HTTP 延迟检测")
         }
+    }
+
+    private fun watchDownload() {
+        val st = remoteStatus ?: return
+        if (!remoteOnline || !st.running || st.startedAt <= 0) return
+        if (st.downloadWatch || st.idleSeconds > 0) {
+            val host = currentHost()
+            val port = currentPort()
+            if (st.downloadWatch) activity.startService(DownloadWatchService.stopIntent(activity, st.startedAt))
+            activity.lifecycleScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { RemoteClient.cancelIdle(host, port, st.startedAt) }
+                }
+                activity.toast(if (result.isSuccess) "本次自动停止和睡眠已取消" else "未确认取消，请检查电脑状态")
+                pollOnce()
+            }
+            return
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            activity.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 315)
+            activity.toast("需要倒计时通知权限，允许后请再次点击")
+            return
+        }
+        AlertDialog.Builder(activity).setTitle("仅守候本次轻量下载？")
+            .setMessage("下载超过 10 MB 后，持续空闲 10 分钟且电脑无人操作，会通知并倒计时 60 秒后睡眠。暂停下载也可能触发，请先保存工作。保持手机联网，最长守候 4 小时。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("开始守候") { _, _ ->
+                runCatching { DownloadWatchService.begin(activity, st.startedAt) }
+                    .onFailure { activity.toast("无法开始守候") }
+            }.show()
     }
 
     private fun confirmSleep() {

@@ -50,6 +50,8 @@ data class RemoteStatus(
     val downloadTag: String = "",
     val quickConfig: String = "",
     val learnedTag: String = "",
+    val downloadWatch: Boolean = false,
+    val idleSeconds: Int = 0,
     val favorites: Set<String> = emptySet()
 )
 
@@ -113,6 +115,17 @@ object RemoteClient {
         val body = JSONObject().put("mode", mode)
         val root = requestJson(host, port, "POST", "/api/settings", body, readTimeout = 6000)
         return parseStatus(root)
+    }
+
+    fun watchDownload(host: String, port: Int, session: Long, arm: Boolean, notified: Boolean): Int {
+        val body = JSONObject().put("started_at", session).put("arm", arm).put("notified", notified)
+        val response = requestJson(host, port, "POST", "/api/automation/download", body, 5000)
+        check(response.has("idle_seconds")) { "请更新电脑版后重试。" }
+        return response.getInt("idle_seconds")
+    }
+
+    fun cancelIdle(host: String, port: Int, session: Long) {
+        requestJson(host, port, "POST", "/api/automation/cancel", JSONObject().put("started_at", session), 5000)
     }
 
     fun sendPower(host: String, port: Int, action: String, startedAt: Long? = null) {
@@ -210,6 +223,8 @@ object RemoteClient {
 
         val favorites = root.optJSONArray("favorites")
         return RemoteStatus(
+            downloadWatch = root.optBoolean("download_watch"),
+            idleSeconds = root.optInt("idle_seconds"),
             learnedTag = root.optJSONObject("learned")?.optString(
                 if (root.optString("mode") == "download_proxy") "download" else "game"
             ).orEmpty(),

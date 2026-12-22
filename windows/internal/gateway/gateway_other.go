@@ -81,6 +81,8 @@ func (m *Manager) Cleanup() error { return nil }
 
 func RepairLogonLimit() error { return nil }
 
+func SafeToSleep() bool { return false }
+
 func IsAutoStartEnabled() bool {
 	return false
 }

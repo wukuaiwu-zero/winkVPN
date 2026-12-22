@@ -29,6 +29,8 @@
 
         <service android:name=".QuickService" android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service android:name=".DownloadWatchService" android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <service
             android:name=".ProxyService"
             android:exported="false"

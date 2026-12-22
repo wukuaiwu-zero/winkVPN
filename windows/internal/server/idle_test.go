@@ -37,6 +37,22 @@ func TestIdleContinuityAndCancel(t *testing.T) {
 	}
 }
 
+func TestSleepRequiresFreshPhoneCountdown(t *testing.T) {
+	now := time.Now()
+	timer := idleTimer{phone: true, deadline: now, heartbeat: now}
+	if timer.canSleep(now) {
+		t.Fatal("missing notification")
+	}
+	timer.notified = now.Add(-5 * time.Second)
+	if !timer.canSleep(now) || timer.canSleep(now.Add(time.Minute)) {
+		t.Fatal("freshness check")
+	}
+	timer.cancelled = true
+	if timer.canSleep(now) {
+		t.Fatal("already cancelled")
+	}
+}
+
 func TestQuietConsoleRejectsMissingSignals(t *testing.T) {
 	now := time.Now()
 	s := &runner.ConsoleStats{Seen: true, History: []runner.Sample{{At: now.UnixMilli()}}}
