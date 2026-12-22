@@ -71,6 +71,8 @@ func (c *Controller) configureAutomation(w http.ResponseWriter, r *http.Request)
 	if next.OnConnect != st.Automation.OnConnect {
 		c.presence = consolePresence{}
 	}
+	c.idle = idleTimer{}
+	c.publishIdle(0)
 	c.automationMessage("")
 	writeJSON(w, 200, c.Status())
 }
@@ -99,6 +101,9 @@ func (c *Controller) automationTick(now time.Time) {
 	st := c.store.Get()
 	if c.runner.IsRunning() {
 		c.presence.suppress(now)
+		if st.Automation.StopIdle && st.Mode != config.ModeGlobalRule {
+			c.watchIdle(now)
+		}
 		return
 	}
 	if !st.Automation.OnConnect || st.ConsoleMAC == "" || st.Mode == config.ModeGlobalRule {

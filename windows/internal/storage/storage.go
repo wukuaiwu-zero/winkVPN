@@ -38,6 +38,7 @@ type Settings struct {
 }
 
 type Automation struct {
+	StopIdle  bool `json:"stop_idle"`
 	OnConnect bool `json:"on_connect"`
 }
 

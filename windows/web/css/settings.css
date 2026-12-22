@@ -146,3 +146,15 @@ dd {
 [data-theme='system'].swatch {
   background: linear-gradient(115deg, #2b2c6a 50%, #8589f4 50%);
 }
+#idleNotice:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  margin: 12px 0;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 14px;
+  font-size: 14px;
+}
+#keepRunning { color: var(--accent); font-weight: 700; }

@@ -21,6 +21,8 @@ import (
 
 // Controller coordinates storage, sing-box runner, and Windows gateway manager.
 type Controller struct {
+	idle           idleTimer       // protected by ops
+	idleSeconds    int             // protected by mu
 	presence       consolePresence // protected by ops
 	automationNote string          // protected by mu
 	recovery       string
@@ -54,6 +56,7 @@ type Controller struct {
 
 // StatusResponse is returned by /api/status and state-mutating endpoints.
 type StatusResponse struct {
+	IdleSeconds    int                `json:"idle_seconds,omitempty"`
 	Automation     storage.Automation `json:"automation"`
 	AutomationNote string             `json:"automation_note,omitempty"`
 	Learned        map[string]string  `json:"learned"`
@@ -137,6 +140,7 @@ func (c *Controller) Status() StatusResponse {
 	var natCopy *stun.NATResult
 	active := c.activeLAN
 	automationNote := c.automationNote
+	idleSeconds := c.idleSeconds
 	var health *runner.Health
 	var note string
 	var locked bool
@@ -188,7 +192,8 @@ func (c *Controller) Status() StatusResponse {
 		switchDNS = ""
 	}
 	return StatusResponse{
-		Automation: st.Automation, AutomationNote: automationNote,
+		IdleSeconds: idleSeconds,
+		Automation:  st.Automation, AutomationNote: automationNote,
 		Learned:     learnedRoutes(st),
 		QuickConfig: quickConfigFor(st),
 		Recovery:    c.recovery,
@@ -394,6 +399,9 @@ func (c *Controller) startBoostLocked() error {
 	c.lastNAT = nil
 	c.activeLAN = &netInfo
 	c.presence.suppress(time.Now())
+	c.idle = idleTimer{}
+	c.idleSeconds = 0
+	c.automationNote = ""
 	c.dnsPortBusy = dnsPortBusy
 	c.dnsNote = dnsNote
 	c.locked = false
@@ -436,6 +444,9 @@ func (c *Controller) Shutdown() error {
 func (c *Controller) cleanup() error {
 	err := c.gateway.Cleanup()
 	c.mu.Lock()
+	c.idle = idleTimer{}
+	c.idleSeconds = 0
+	c.automationNote = ""
 	c.lastNAT = nil
 	c.health.Stop()
 	c.saveSession()

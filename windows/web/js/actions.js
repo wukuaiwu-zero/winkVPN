@@ -296,6 +296,7 @@ function openSheet(id) {
   $(id).scrollTop = 0;
   if (id === 'settings') {
     $('onConnect').checked = !!statusData.automation?.on_connect;
+    $('stopIdle').checked = !!statusData.automation?.stop_idle;
     $('devices').replaceChildren();
     $('mode').value = statusData.mode;
     openStrategy(statusData);
@@ -352,8 +353,9 @@ $('gateway').onsubmit = async (e) => {
 };
 $('automation').onsubmit = async (event) => {
   event.preventDefault();
-  await change('automation', { on_connect: $('onConnect').checked }, '自动化设置已保存');
+  await change('automation', { on_connect: $('onConnect').checked, stop_idle: $('stopIdle').checked }, '自动化设置已保存');
 };
+$('keepRunning').onclick = () => change('automation/cancel', {started_at: statusData.started_at}, '已取消本次自动停止');
 $('auto').onchange = () => change('autostart', { enabled: $('auto').checked }, '自启设置已更新');
 $('admin').onclick = () => change('elevate', {}, '请在 Windows 中确认授权');
 $('exit').onclick = async () => {
