@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f5f6fb">
-  <title>WinkVPN 3.0.3 · Switch 加速</title>
+  <title>WinkVPN 3.0.4 · Switch 加速</title>
   <link rel="icon" href="/favicon.ico">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/css/themes.css">
@@ -30,7 +30,7 @@
 <header>
   <div class="wrap bar">
     <h1><svg width="33" height="32" viewBox="0 0 32 30" fill="none" aria-hidden="true"><path d="M3 6l5.8 18L16 10l5.8 14L29 6" stroke="currentColor" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="21" cy="5.8" r="2.8" fill="var(--right)"/></svg>WinkVPN</h1>
-    <small class="version">3.0.3</small>
+    <small class="version">3.0.4</small>
     <span id="host">正在连接</span>
     <button data-open="remote" class="local" aria-label="手机遥控"><i data-icon="phone"></i><span>手机遥控</span></button>
     <button data-open="diagnosis" aria-label="连接诊断"><i data-icon="pulse"></i><span>连接诊断</span></button>
@@ -217,7 +217,7 @@
 <dialog id="guide">
   <h3>Switch 配网教程</h3>
   <h4>01　确认设备和 IP</h4>
-  <p>在主机「互联网」中查看当前 IP 和 MAC，再点首页「修改 IP」查找局域网设备或手动填写。</p>
+  <p>核对 Switch「互联网」中的 IP 与 MAC。点「修改 IP → 查找局域网设备」选中主机后，下次启动会跟随已绑定 MAC 的活跃地址。手动填写只使用固定地址。</p>
   <p>电脑接网线，主机与电脑连同一路由器。建议保留 2.4 GHz 自动获取 IP 和 DNS，选另一个名称的 5 GHz 网络专门加速。</p>
   <h4>02　选择用途并配网</h4>
   <p>只在 eShop 下载可先试轻量下载。需要 UDP 联机或自动分流时，选择主机网关。切换模式后记得同步修改主机的配网设置。</p>
@@ -235,7 +235,7 @@
   <p>主题保存在当前浏览器，电脑和手机可以分别设置。</p>
 </dialog>
 <dialog id="settings">
-  <h3>设置 <small>v3.0.3</small></h3>
+  <h3>设置 <small>v3.0.4</small></h3>
   <div class="local">
     <h4>订阅</h4><p id="source"></p>
     <form id="subscription">

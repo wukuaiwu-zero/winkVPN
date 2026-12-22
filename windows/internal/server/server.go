@@ -69,6 +69,7 @@ type StatusResponse struct {
 	StartedAt       int64                `json:"started_at,omitempty"`
 	HasSubscription bool                 `json:"has_subscription"`
 	CustomSwitchIP  string               `json:"custom_switch_ip"`
+	ConsoleBound    bool                 `json:"console_bound"`
 	SubFormat       string               `json:"sub_format,omitempty"`
 	LastUpdated     string               `json:"last_updated,omitempty"`
 	SelectedTag     string               `json:"selected_tag"`
@@ -156,16 +157,22 @@ func (c *Controller) Status() StatusResponse {
 	c.mu.Unlock()
 
 	var netInfo gateway.NetInfo
+	var consoleErr error
 	if running && active != nil {
 		netInfo = *active
 	} else {
 		netInfo, _ = c.gateway.InspectLAN()
-		if st.CustomSwitchIP != "" {
-			netInfo.SuggestedNSIP = st.CustomSwitchIP
+		var resolved string
+		resolved, _, consoleErr = resolveConsole(netInfo, st)
+		if resolved != "" {
+			netInfo.SuggestedNSIP = resolved
 		}
 	}
 	link := gateway.InspectLink(netInfo, running && st.Mode != config.ModeDownload)
 	issues := c.monitor.Check(netInfo, link, running, st.Mode == config.ModeDownload, false)
+	if consoleErr != nil {
+		issues = append(issues, gateway.Conflict{Code: "console_identity", Level: "block", Reason: consoleErr.Error()})
+	}
 	if dnsPortBusy {
 		issues = append(issues, gateway.Conflict{Code: "dns", Level: "warn", Reason: "DNS 使用备用路径", Advice: dnsNote})
 	}
@@ -196,6 +203,7 @@ func (c *Controller) Status() StatusResponse {
 		StartedAt:       c.runner.StartedAtUnix(),
 		HasSubscription: st.SubURL != "",
 		CustomSwitchIP:  st.CustomSwitchIP,
+		ConsoleBound:    st.ConsoleMAC != "",
 		SubFormat:       st.SubFormat,
 		LastUpdated:     st.LastUpdated,
 		SelectedTag:     st.SelectedTag,
@@ -236,6 +244,17 @@ func checkListeners(st storage.Settings, lan string) error {
 	return nil
 }
 
+func resolveConsole(info gateway.NetInfo, st storage.Settings) (string, bool, error) {
+	if st.ConsoleMAC == "" {
+		return st.CustomSwitchIP, false, nil
+	}
+	devices, err := gateway.Devices(info, st.CustomSwitchIP, st.ConsoleMAC)
+	if err != nil {
+		return st.CustomSwitchIP, false, fmt.Errorf("无法核对已绑定的主机地址: %w", err)
+	}
+	return gateway.ResolveConsole(devices, st.CustomSwitchIP, st.ConsoleMAC)
+}
+
 // StartBoost validates network prerequisites, then starts one isolated session.
 func (c *Controller) StartBoost() error {
 	c.ops.Lock()
@@ -267,6 +286,17 @@ func (c *Controller) startBoostLocked() error {
 	netInfo, err := c.gateway.InspectLAN()
 	if err != nil {
 		return err
+	}
+	ip, _, err := resolveConsole(netInfo, st)
+	if err != nil {
+		return err
+	}
+	if ip != st.CustomSwitchIP {
+		if err := c.store.Update(func(next *storage.Settings) { next.CustomSwitchIP = ip }); err != nil {
+			return err
+		}
+		st.CustomSwitchIP = ip
+		c.runner.AppendLog("[WinkVPN] 已按绑定的 MAC 更新主机地址")
 	}
 	if st.CustomSwitchIP != "" {
 		netInfo.SuggestedNSIP = st.CustomSwitchIP

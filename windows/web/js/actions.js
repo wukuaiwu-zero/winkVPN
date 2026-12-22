@@ -149,10 +149,10 @@ $('discover').onclick = async () => {
       ? '核对 Switch 设置里的 IP 和 MAC，点击确认后保存。'
       : '暂无记录，请让主机联网，或手动填写 IP。';
     for (const d of devices || []) {
-      const label = d.remembered ? '曾选主机' : d.is_nintendo ? '疑似 Nintendo' : '其他设备';
+      const label = d.remembered ? '已绑定主机' : d.is_nintendo ? '疑似 Nintendo' : '其他设备';
       const b = button(label + ' · ' + d.ip + (d.recent ? '' : ' · 缓存'), async () => {
         if (!confirm('确认 Switch 地址为 ' + d.ip + '？将保存此 IP 和设备记录。')) return;
-        if (await change('settings', { custom_switch_ip: d.ip, console_mac: d.mac }, '已记住主机地址')) {
+        if (await change('settings', { custom_switch_ip: d.ip, console_mac: d.mac }, '已绑定主机，下次启动会核对 IP')) {
           $('ip').value = d.ip;
           list.replaceChildren();
         }

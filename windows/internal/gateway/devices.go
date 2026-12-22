@@ -1,10 +1,40 @@
 package gateway
 
 import (
+	"errors"
 	"net"
 	"sort"
 	"strings"
 )
+
+// ResolveConsole only follows a hardware address previously confirmed on this PC.
+// Stale neighbor rows commonly survive DHCP changes. They cannot trigger a move.
+func ResolveConsole(devices []Device, saved, mac string) (ip string, online bool, err error) {
+	if mac == "" {
+		return saved, false, nil
+	}
+	conflict := false
+	for _, d := range devices {
+		if !d.Recent {
+			continue
+		}
+		if !strings.EqualFold(d.MAC, mac) {
+			conflict = conflict || d.IP == saved
+			continue
+		}
+		if ip != "" && ip != d.IP {
+			return saved, false, errors.New("主机 MAC 对应多个活跃地址，请重新确认")
+		}
+		ip = d.IP
+	}
+	if conflict && (ip == "" || ip == saved) {
+		return saved, false, errors.New("原主机地址已由其他设备使用，请在电脑重新确认")
+	}
+	if ip == "" {
+		return saved, false, nil
+	}
+	return ip, true, nil
+}
 
 // Device is an address Windows has recently observed, not proof of a console.
 type Device struct {
