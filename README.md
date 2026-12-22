@@ -1,4 +1,4 @@
-# WinkVPN 3.1.0 · Switch 加速
+# WinkVPN 3.1.1 · Switch 加速
 
 用自己的 Clash 或 sing-box 订阅给 Nintendo Switch / Switch 2 加速。Windows 电脑作为网关，手机浏览器或 Android App 可以遥控电脑。Android App 还支持 WOL 唤醒与独立 HTTP 代理。
 
@@ -131,7 +131,7 @@ node windows/scripts/test-ui.cjs
 ```powershell
 go vet ./...
 go test -race ./...
-go build -trimpath -tags embed_core -ldflags="-s -w -H=windowsgui" -o dist/WinkVPN-v3.1.0.exe ./windows/cmd/winkvpn
+go build -trimpath -tags embed_core -ldflags="-s -w -H=windowsgui" -o dist/WinkVPN-v3.1.1.exe ./windows/cmd/winkvpn
 ./windows/scripts/test-packaged.ps1
 ```
 

@@ -63,7 +63,7 @@ object RemoteClient {
         }
 
         override suspend fun recommend(scene: String, tags: List<String>) = withContext(Dispatchers.IO) {
-            val body = JSONObject().put("scene", scene).put("tags", JSONArray(tags))
+            val body = JSONObject().put("scene", scene).put("tags", JSONArray(tags)).put("quick", true)
             requestJson(host, port, "POST", "/api/node/smart-select", body, 75_000).optString("best")
         }
 

@@ -132,6 +132,7 @@ func probeBatch(ctx context.Context, nodes []sub.Node, probe func(context.Contex
 func (c *Controller) smartSelect(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Scene string   `json:"scene"`
+		Quick bool     `json:"quick"`
 		Tags  []string `json:"tags"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&body) != nil || len(body.Tags) < 1 || len(body.Tags) > 6 || (body.Scene != "game" && body.Scene != "download") {
@@ -168,10 +169,23 @@ func (c *Controller) smartSelect(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 65*time.Second)
 	defer cancel()
 	live := c.runner.Console()
-	results := probeBatch(ctx, nodes, func(test context.Context, n sub.Node) runner.Rating {
+	probe := func(test context.Context, n sub.Node) runner.Rating {
 		speed, bonus := historyFor(st, n.Tag, live)
 		return c.runner.Evaluate(test, n, game, speed, bonus)
-	})
+	}
+	info, _ := c.gateway.InspectLAN()
+	scope := scopeFor(st, body.Scene, info)
+	var results []runner.Rating
+	rechecked := false
+	if body.Quick {
+		if row, ok := c.lastRoute.recheck(ctx, time.Now(), scope, nodes, probe); ok {
+			results = []runner.Rating{row}
+			rechecked = true
+		}
+	}
+	if !rechecked {
+		results = probeBatch(ctx, nodes, probe)
+	}
 	var stable []backup
 	for _, row := range results {
 		if game && row.Responses == 3 && row.Jitter < 30 && row.RTT < 170 && row.Score > 0 {
@@ -185,7 +199,7 @@ func (c *Controller) smartSelect(w http.ResponseWriter, r *http.Request) {
 	c.ops.Lock()
 	current := c.store.Get()
 	valid := !c.closing && st.LastUpdated == current.LastUpdated && st.SubURL == current.SubURL && st.Game == current.Game && st.Mode == current.Mode
-	if valid && game {
+	if valid && game && !rechecked {
 		c.mu.Lock()
 		c.candidates = stable
 		c.mu.Unlock()
@@ -199,5 +213,11 @@ func (c *Controller) smartSelect(w http.ResponseWriter, r *http.Request) {
 	if len(results) > 0 && results[0].Score > 0 {
 		best = results[0].Tag
 	}
-	writeJSON(w, 200, map[string]any{"best": best, "results": results})
+	if !rechecked {
+		c.lastRoute = routeHint{}
+		if best != "" {
+			c.lastRoute = routeHint{scope: scope, at: time.Now(), best: results[0]}
+		}
+	}
+	writeJSON(w, 200, map[string]any{"best": best, "results": results, "rechecked": rechecked})
 }

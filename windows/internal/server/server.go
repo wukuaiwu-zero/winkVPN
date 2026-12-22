@@ -24,6 +24,7 @@ type Controller struct {
 	recovery    string
 	ops         sync.Mutex
 	probeMu     sync.Mutex
+	lastRoute   routeHint // protected by probeMu
 	lines       map[string]storage.Line
 	monitor     gateway.ConflictMonitor
 	health      *runner.Monitor
