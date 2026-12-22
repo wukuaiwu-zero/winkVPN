@@ -11,13 +11,14 @@ internal fun RemoteStatus.candidates(): List<String> {
     val ordered = eligible.sortedBy {
         when {
             it.tag == selectedTag -> 0
-            it.tag in favorites -> 1
-            it.category == "gaming" && mode != "download_proxy" -> 2
-            else -> 3
+            it.tag == learnedTag -> 1
+            it.tag in favorites -> 2
+            it.category == "gaming" && mode != "download_proxy" -> 3
+            else -> 4
         }
     }
     // Keep the current route and favorites, then try different regions before filling gaps.
-    val priority = ordered.filter { it.tag == selectedTag || it.tag in favorites }
+    val priority = ordered.filter { it.tag == selectedTag || it.tag == learnedTag || it.tag in favorites }
     return (priority + ordered.distinctBy { it.region } + ordered).map { it.tag }.distinct().take(6)
 }
 

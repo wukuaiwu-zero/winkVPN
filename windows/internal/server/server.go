@@ -52,6 +52,7 @@ type Controller struct {
 
 // StatusResponse is returned by /api/status and state-mutating endpoints.
 type StatusResponse struct {
+	Learned       map[string]string `json:"learned"`
 	QuickConfig   quickConfig       `json:"quick_config"`
 	Recovery      string            `json:"recovery_note,omitempty"`
 	Sessions      []storage.Session `json:"sessions,omitempty"`
@@ -182,6 +183,7 @@ func (c *Controller) Status() StatusResponse {
 		switchDNS = ""
 	}
 	return StatusResponse{
+		Learned:     learnedRoutes(st),
 		QuickConfig: quickConfigFor(st),
 		Recovery:    c.recovery,
 		Sessions:    st.Sessions,

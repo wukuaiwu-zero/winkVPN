@@ -53,22 +53,23 @@ func (c *Controller) saveSession() {
 }
 
 func historyFor(st storage.Settings, tag string, live *runner.ConsoleStats) (int64, int) {
-	var total, elapsed int64
+	var total, elapsed float64
 	bonus := 0
 	if slices.Contains(st.Favorites, tag) {
 		bonus = 1
 	}
-	add := func(bytes, ms int64) {
+	add := func(bytes, ms int64, age int) {
 		if ms >= 5000 && bytes >= 1_000_000 {
-			total += bytes
-			elapsed += ms
+			weight := float64(min(ms, 30_000)) / float64(1+age)
+			total += float64(bytes) / float64(ms) * weight
+			elapsed += weight
 		}
 	}
 	if live != nil {
 		t := live.Transfers[tag]
-		add(t.Bytes, t.Millis)
+		add(t.Bytes, t.Millis, 0)
 	}
-	for _, s := range st.Sessions {
+	for age, s := range st.Sessions {
 		if s.Failed {
 			continue
 		}
@@ -76,7 +77,7 @@ func historyFor(st storage.Settings, tag string, live *runner.ConsoleStats) (int
 			if l.Tag != tag {
 				continue
 			}
-			add(l.Bytes, l.Millis)
+			add(l.Bytes, l.Millis, age)
 			if s.Game == st.Game && l.Source == "stun" && l.Samples >= 3 && l.Loss < 10 && l.Jitter < 30 && l.RTT > 0 {
 				bonus = 4
 			}
@@ -85,7 +86,7 @@ func historyFor(st storage.Settings, tag string, live *runner.ConsoleStats) (int
 	if elapsed == 0 {
 		return 0, bonus
 	}
-	return int64(float64(total) * 1000 / float64(elapsed)), bonus
+	return int64(total * 1000 / elapsed), bonus
 }
 
 func sortRatings(rows []runner.Rating, game bool) {

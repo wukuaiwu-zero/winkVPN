@@ -98,5 +98,6 @@ class QuickBoostTest {
         val nodes = (1..10).map { node("n$it", true) } + node("hk", true, "hk")
         val st = initial.copy(nodes = nodes, selectedTag = "n8", favorites = setOf("n9"))
         assertEquals(listOf("n8", "n9", "hk", "n1", "n2", "n3"), st.candidates())
+        assertEquals(listOf("n8", "n7", "n9", "hk", "n1", "n2"), st.copy(learnedTag = "n7").candidates())
     }
 }

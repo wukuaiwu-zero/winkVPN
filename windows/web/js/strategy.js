@@ -132,6 +132,7 @@ function renderPulse(s) {
 }
 
 function pastBest(use) {
+  if (statusData?.learned) return statusData.learned[use] || '';
   let best = '',
     score = -Infinity;
   for (const session of statusData?.sessions || []) {

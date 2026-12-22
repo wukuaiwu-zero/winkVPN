@@ -49,6 +49,7 @@ data class RemoteStatus(
     val warning: String = "",
     val downloadTag: String = "",
     val quickConfig: String = "",
+    val learnedTag: String = "",
     val favorites: Set<String> = emptySet()
 )
 
@@ -209,6 +210,9 @@ object RemoteClient {
 
         val favorites = root.optJSONArray("favorites")
         return RemoteStatus(
+            learnedTag = root.optJSONObject("learned")?.optString(
+                if (root.optString("mode") == "download_proxy") "download" else "game"
+            ).orEmpty(),
             quickConfig = root.optJSONObject("quick_config")?.toString().orEmpty(),
             favorites = (0 until (favorites?.length() ?: 0)).mapNotNull { favorites?.optString(it) }.toSet(),
             running = root.optBoolean("running", false),
