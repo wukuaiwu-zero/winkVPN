@@ -51,6 +51,18 @@ class QuickBoostTest {
         assertEquals(listOf("status", "download dl, A, B", "start B"), target.calls)
     }
 
+    @Test fun boundedResendAndRecheckAfterWake() = runBlocking {
+        val target = Target()
+        var probes = 0
+        var attempts = 0
+        target.read = { if (attempts++ < 3) throw ConnectException() else initial }
+        target.best = { if (probes++ == 0) "" else "A" }
+        quickBoost(target, retryMillis = 1, resendAfterMillis = 0, networkGraceMillis = 1) { _, _ -> }
+        assertEquals(2, target.calls.count { it == "wake" })
+        assertEquals(2, probes)
+        assertEquals("start A", target.calls.last())
+    }
+
     @Test fun noChangesToActiveSessionOrUnapprovedDesktop() = runBlocking {
         val target = Target()
         target.read = { initial.copy(running = true) }

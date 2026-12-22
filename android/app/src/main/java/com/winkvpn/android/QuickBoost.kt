@@ -32,6 +32,8 @@ internal suspend fun quickBoost(
     target: QuickTarget,
     waitMillis: Long = 45_000L,
     retryMillis: Long = 1_500L,
+    resendAfterMillis: Long = 10_000L,
+    networkGraceMillis: Long = 3_000L,
     progress: (message: String, cancellable: Boolean) -> Unit
 ): RemoteStatus {
     // Only connectivity failures can justify WOL. In particular, a 403 means the PC is awake.
@@ -42,15 +44,24 @@ internal suspend fun quickBoost(
     }
 
     progress("正在连接电脑版 WinkVPN", true)
-    val snapshot = checkComputer() ?: run {
+    val initial = checkComputer()
+    val snapshot = initial ?: run {
         progress("正在发送局域网唤醒包", true)
         target.wake()
         progress("已发送唤醒包，等待电脑响应，最多 ${(waitMillis + 999) / 1000} 秒", true)
         withTimeoutOrNull(waitMillis) {
             var result: RemoteStatus? = null
+            val started = System.nanoTime()
+            var resent = false
             while (result == null) {
                 delay(retryMillis)
                 result = checkComputer()
+                val elapsedMillis = (System.nanoTime() - started) / 1_000_000L
+                if (result == null && !resent && elapsedMillis >= resendAfterMillis) {
+                    resent = true
+                    progress("电脑还未响应，补发一次唤醒包", true)
+                    target.wake()
+                }
             }
             result
         } ?: error("电脑未响应。请检查电脑版是否运行、手机 Wi-Fi 和电脑地址。")
@@ -62,7 +73,16 @@ internal suspend fun quickBoost(
     check(tags.isNotEmpty()) { if (download) "请先导入订阅。" else "没有支持 UDP 的联机线路，请检查订阅。" }
     val method = if (download) "HTTP 下载" else "UDP 联机"
     progress("正在评估 ${tags.size} 条 ${method}线路，预计需要 10–60 秒", true)
-    val best = target.recommend(if (download) "download" else "game", tags)
+    val scene = if (download) "download" else "game"
+    var best = target.recommend(scene, tags)
+    if (best.isBlank() && initial == null) {
+        progress("电脑刚刚唤醒，等待网络恢复后复测一次", true)
+        delay(networkGraceMillis)
+        val latest = target.status()
+        if (latest.running) return latest
+        check(latest.quickConfig == snapshot.quickConfig) { "电脑配置已变更，请重新选线。" }
+        best = target.recommend(scene, tags)
+    }
     currentCoroutineContext().ensureActive()
     check(best in tags) { "没有测通合适的线路，已保留原线路。可手动选择后启动。" }
     progress("已选中 $best，正在启动加速", false)
