@@ -15,6 +15,12 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 
+import dev.liquidglass.components.GlassTabs
+import dev.liquidglass.core.GlassBackdropLayout
+import dev.liquidglass.core.GlassConfig
+import dev.liquidglass.demo.BackdropCanvasView
+import dev.liquidglass.demo.DemoBackdropStyle
+
 class MainActivity : AppCompatActivity() {
 
     private val prefs by lazy { getSharedPreferences("winkvpn", Context.MODE_PRIVATE) }
@@ -23,6 +29,7 @@ class MainActivity : AppCompatActivity() {
     private var activeTab = TAB_PROXY
 
     private lateinit var rootLayout: LinearLayout
+    private var glassTabs: GlassTabs? = null
     private lateinit var tabProxyBtn: Button
     private lateinit var tabRemoteBtn: Button
     private lateinit var proxyScroll: ScrollView
@@ -39,7 +46,7 @@ class MainActivity : AppCompatActivity() {
         ThemeStore.init(prefs)
         setTheme(
             when (ThemeStore.currentTheme) {
-                AppTheme.QUANTUM -> R.style.Theme_WinkVPN
+                AppTheme.GLASS, AppTheme.QUANTUM -> R.style.Theme_WinkVPN
                 AppTheme.SILVER -> R.style.Theme_WinkVPN_Silver
                 AppTheme.SWITCH -> R.style.Theme_WinkVPN_Switch
                 AppTheme.KIRBY -> R.style.Theme_WinkVPN_Kirby
@@ -54,9 +61,11 @@ class MainActivity : AppCompatActivity() {
             isAppearanceLightNavigationBars = !P.IS_DARK
         }
 
+        val glass = ThemeStore.currentTheme == AppTheme.GLASS
+        if (glass) GlassConfig.isDark = true
         rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor(P.BG))
+            if (!glass) setBackgroundColor(Color.parseColor(P.BG))
             setPadding(dp(16), dp(14), dp(16), 0)
         }
 
@@ -101,21 +110,35 @@ class MainActivity : AppCompatActivity() {
         rootLayout.addView(header)
 
         // 2-Tab Segmented Switcher (Proxy first, remembered across launches)
-        val tabBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            background = roundedSurface(P.TRACK, null, 999f, 0)
-        }
-        tabProxyBtn = makeTabButton("手机代理") { switchTab(TAB_PROXY) }
-        tabRemoteBtn = makeTabButton("遥控电脑") { switchTab(TAB_REMOTE) }
-        tabBar.addView(tabProxyBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(3) })
-        tabBar.addView(tabRemoteBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        rootLayout.addView(
-            tabBar,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(14)
+        if (glass) {
+            val tabs = GlassTabs(this).apply {
+                options = listOf("手机代理", "遥控电脑")
+                onSelectionChanged = { index, _ ->
+                    val target = if (index == 0) TAB_PROXY else TAB_REMOTE
+                    if (activeTab != target) switchTab(target)
+                }
             }
-        )
+            glassTabs = tabs
+            rootLayout.addView(tabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
+                bottomMargin = dp(14)
+            })
+        } else {
+            val tabBar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                background = roundedSurface(P.TRACK, null, 999f, 0)
+            }
+            tabProxyBtn = makeTabButton("手机代理") { switchTab(TAB_PROXY) }
+            tabRemoteBtn = makeTabButton("遥控电脑") { switchTab(TAB_REMOTE) }
+            tabBar.addView(tabProxyBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(3) })
+            tabBar.addView(tabRemoteBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            rootLayout.addView(
+                tabBar,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(14)
+                }
+            )
+        }
 
         proxyTab = ProxyTabController(this, prefs, rootLayout)
         remoteTab = RemoteTabController(this, prefs, rootLayout)
@@ -124,7 +147,14 @@ class MainActivity : AppCompatActivity() {
         rootLayout.addView(proxyScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         rootLayout.addView(remoteScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        setContentView(rootLayout)
+        if (glass) {
+            setContentView(GlassBackdropLayout(this).apply {
+                addView(BackdropCanvasView(context).apply { style = DemoBackdropStyle.AURORA })
+                addView(rootLayout)
+            })
+        } else {
+            setContentView(rootLayout)
+        }
         proxyTab.loadSavedPrefs()
         remoteTab.loadSavedPrefs()
 
@@ -160,8 +190,13 @@ class MainActivity : AppCompatActivity() {
         val isProxy = tab == TAB_PROXY
         proxyScroll.visibility = if (isProxy) View.VISIBLE else View.GONE
         remoteScroll.visibility = if (isProxy) View.GONE else View.VISIBLE
-        styleTabButton(tabProxyBtn, isProxy)
-        styleTabButton(tabRemoteBtn, !isProxy)
+        val tabs = glassTabs
+        if (tabs != null) {
+            tabs.selectedIndex = if (isProxy) 0 else 1
+        } else {
+            styleTabButton(tabProxyBtn, isProxy)
+            styleTabButton(tabRemoteBtn, !isProxy)
+        }
 
         if (isProxy) {
             remoteTab.stopPolling()

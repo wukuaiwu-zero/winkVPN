@@ -3,6 +3,7 @@ package com.winkvpn.android
 import android.content.SharedPreferences
 
 internal enum class AppTheme(val id: String, val label: String, val chipText: String) {
+    GLASS("glass", "液态玻璃", "◈ 液态玻璃"),
     QUANTUM("quantum", "量子星轨", "✦ 量子星轨"),
     SILVER("silver", "银白极昼", "☀ 银白极昼"),
     SWITCH("switch", "Switch OLED", "◐ 暖陶瓷"),
@@ -11,6 +12,7 @@ internal enum class AppTheme(val id: String, val label: String, val chipText: St
     companion object {
         fun fromId(id: String?): AppTheme {
             return when (id) {
+                GLASS.id -> GLASS
                 SILVER.id -> SILVER
                 SWITCH.id -> SWITCH
                 KIRBY.id -> KIRBY
@@ -308,12 +310,22 @@ internal object ThemeStore {
         dividerHex = "#29FFB7D5"
     )
 
+    private val GLASS_PALETTE = QUANTUM_PALETTE.copy(
+        bg = "#0B0B0E", surface = "#282837", well = "#54FFFFFF",
+        border = "#42FFFFFF", cabinWell = "#33101731", cabinBorder = "#40FFFFFF",
+        textSec = "#DEE6FF", muted = "#C4CCE1", cabinMuted = "#CDD6EF",
+        cyan = "#86DAFF", cyanInk = "#BCEAFF", solidBtnBg = "#B9E5FF",
+        solidBtnText = "#092649", orbRingA = "#98EFFF", orbRingB = "#C8B6FF",
+        orbCoreFill = "#40253864", dividerHex = "#33FFFFFF"
+    )
+
     @Volatile
     var currentTheme: AppTheme = AppTheme.QUANTUM
         private set
 
     val palette: ThemePalette
         get() = when (currentTheme) {
+            AppTheme.GLASS -> GLASS_PALETTE
             AppTheme.QUANTUM -> QUANTUM_PALETTE
             AppTheme.SILVER -> SILVER_PALETTE
             AppTheme.SWITCH -> SWITCH_PALETTE
@@ -321,7 +333,7 @@ internal object ThemeStore {
         }
 
     fun init(prefs: SharedPreferences) {
-        currentTheme = AppTheme.fromId(prefs.getString(PREF_KEY, AppTheme.QUANTUM.id))
+        currentTheme = AppTheme.fromId(prefs.getString(PREF_KEY, AppTheme.GLASS.id))
     }
 
     fun toggle(prefs: SharedPreferences): AppTheme {
@@ -329,7 +341,8 @@ internal object ThemeStore {
             AppTheme.QUANTUM -> AppTheme.SILVER
             AppTheme.SILVER -> AppTheme.SWITCH
             AppTheme.SWITCH -> AppTheme.KIRBY
-            AppTheme.KIRBY -> AppTheme.QUANTUM
+            AppTheme.KIRBY -> AppTheme.GLASS
+            AppTheme.GLASS -> AppTheme.QUANTUM
         }
         currentTheme = next
         prefs.edit().putString(PREF_KEY, next.id).apply()

@@ -101,7 +101,7 @@ internal class WinkLogoView(context: Context) : View(context) {
         canvas.scale(s, s)
 
         when (ThemeStore.currentTheme) {
-            AppTheme.QUANTUM -> {
+            AppTheme.GLASS, AppTheme.QUANTUM -> {
                 // Quantum Orbital emblem
                 paint.style = Paint.Style.STROKE
                 paint.strokeCap = Paint.Cap.ROUND
@@ -245,6 +245,11 @@ internal fun Context.rippleSurface(
 }
 
 internal fun Context.makeObsidianDeck(): LinearLayout {
+    if (ThemeStore.currentTheme == AppTheme.GLASS) {
+        return LiquidPanel(this).apply {
+            setPadding(context.dp(16), context.dp(15), context.dp(16), context.dp(15))
+        }
+    }
     val ctx = this
     return LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
@@ -268,6 +273,11 @@ internal fun Context.makeObsidianDeck(): LinearLayout {
 }
 
 internal fun Context.makeWhiteCard(): LinearLayout {
+    if (ThemeStore.currentTheme == AppTheme.GLASS) {
+        return LiquidPanel(this).apply {
+            setPadding(context.dp(15), context.dp(14), context.dp(15), context.dp(14))
+        }
+    }
     val ctx = this
     return LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
