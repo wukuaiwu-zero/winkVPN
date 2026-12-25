@@ -12,7 +12,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
+import dev.liquidglass.components.GlassDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
@@ -463,10 +463,7 @@ internal class RemoteTabController(
         val st = remoteStatus ?: return
         if (isBusyAction) return
         if (st.running && confirmed == null) {
-            AlertDialog.Builder(activity).setTitle("停止加速？")
-                .setMessage(if (st.mode == "download_proxy") "请关闭 Switch 代理，避免下载中断。" else "请先将 Switch 切回日常 Wi-Fi。")
-                .setPositiveButton("停止") { _, _ -> toggleBoost(st) }
-                .setNegativeButton("取消", null).show()
+            GlassDialog.show(activity, "停止加速？", if (st.mode == "download_proxy") "请关闭 Switch 代理，避免下载中断。" else "请先将 Switch 切回日常 Wi-Fi。", "停止", "取消", onConfirm = { toggleBoost(st) })
             return
         }
         if (confirmed != null && (!st.running || st.startedAt != confirmed.startedAt)) return
@@ -500,8 +497,7 @@ internal class RemoteTabController(
             else arrayOf("console_only", "global_rule")
         val labels = if (st.modern) arrayOf("主机网关", "轻量下载 · 仅 HTTP", "全局分流 · 含电脑")
             else arrayOf("仅 Switch", "全局分流 · 含电脑")
-        AlertDialog.Builder(activity).setTitle("接入模式")
-            .setItems(labels) { _, i -> setMode(choices[i]) }.show()
+        activity.showChoices("接入模式", labels, choices.indexOf(st.mode)) { setMode(choices[it]) }
     }
 
     private fun setMode(nextMode: String) {
@@ -519,10 +515,7 @@ internal class RemoteTabController(
 
     private fun selectNode(tag: String, confirmed: Boolean = false) {
         if (remoteStatus?.running == true && !confirmed) {
-            AlertDialog.Builder(activity).setTitle("切换主线路？")
-                .setMessage("可能中断联机或下载。确认选择 $tag 吗？")
-                .setPositiveButton("切换") { _, _ -> selectNode(tag, true) }
-                .setNegativeButton("取消", null).show()
+            GlassDialog.show(activity, "切换主线路？", "可能中断联机或下载。确认选择 $tag 吗？", "切换", "取消", onConfirm = { selectNode(tag, true) })
             return
         }
         val host = currentHost()
@@ -607,13 +600,10 @@ internal class RemoteTabController(
             activity.toast("需要倒计时通知权限，允许后请再次点击")
             return
         }
-        AlertDialog.Builder(activity).setTitle("仅守候本次轻量下载？")
-            .setMessage("下载超过 10 MB 后，持续空闲 10 分钟且电脑无人操作，会通知并倒计时 60 秒后睡眠。暂停下载也可能触发，请先保存工作。保持手机联网，最长守候 4 小时。")
-            .setNegativeButton("取消", null)
-            .setPositiveButton("开始守候") { _, _ ->
+        GlassDialog.show(activity, "仅守候本次轻量下载？", "下载超过 10 MB 后，持续空闲 10 分钟且电脑无人操作，会通知并倒计时 60 秒后睡眠。暂停下载也可能触发，请先保存工作。保持手机联网，最长守候 4 小时。", "开始守候", "取消", onConfirm = {
                 runCatching { DownloadWatchService.begin(activity, st.startedAt) }
                     .onFailure { activity.toast("无法开始守候") }
-            }.show()
+            })
     }
 
     private fun confirmSleep() {
@@ -628,23 +618,16 @@ internal class RemoteTabController(
             val step = if (st.mode == "download_proxy") "关闭 Switch 代理" else "将 Switch 切回日常 Wi-Fi"
             "请先保存进度，$step。网络恢复失败时电脑会保持开机。"
         }
-        AlertDialog.Builder(activity).setTitle(title).setMessage(tip)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("确认") { _, _ ->
+        GlassDialog.show(activity, title, tip, "确认", "取消", onConfirm = {
                 if (st.quickConfig.isBlank()) sendPowerAction("sleep", "已发送睡眠请求")
                 else sendPowerAction("stop-and-sleep", "已发送睡眠请求", st.startedAt)
-            }.show()
+            })
     }
 
     private fun confirmPower(title: String, msg: String, action: String) {
-        AlertDialog.Builder(activity)
-            .setTitle(title)
-            .setMessage(msg)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("确认") { _, _ ->
+        GlassDialog.show(activity, title, msg, "确认", "取消", onConfirm = {
                 sendPowerAction(action, "已发送指令：$title")
-            }
-            .show()
+            })
     }
 
     private fun sendPowerAction(action: String, okToast: String, startedAt: Long? = null) {

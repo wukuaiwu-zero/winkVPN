@@ -311,7 +311,7 @@ internal object ThemeStore {
     )
 
     private val GLASS_PALETTE = QUANTUM_PALETTE.copy(
-        bg = "#0B0B0E", surface = "#282837", well = "#54FFFFFF",
+        bg = "#0B0B0E", surface = "#282837", well = "#42101B3D",
         border = "#42FFFFFF", cabinWell = "#33101731", cabinBorder = "#40FFFFFF",
         textSec = "#DEE6FF", muted = "#C4CCE1", cabinMuted = "#CDD6EF",
         cyan = "#86DAFF", cyanInk = "#BCEAFF", solidBtnBg = "#B9E5FF",
@@ -336,16 +336,8 @@ internal object ThemeStore {
         currentTheme = AppTheme.fromId(prefs.getString(PREF_KEY, AppTheme.GLASS.id))
     }
 
-    fun toggle(prefs: SharedPreferences): AppTheme {
-        val next = when (currentTheme) {
-            AppTheme.QUANTUM -> AppTheme.SILVER
-            AppTheme.SILVER -> AppTheme.SWITCH
-            AppTheme.SWITCH -> AppTheme.KIRBY
-            AppTheme.KIRBY -> AppTheme.GLASS
-            AppTheme.GLASS -> AppTheme.QUANTUM
-        }
-        currentTheme = next
-        prefs.edit().putString(PREF_KEY, next.id).apply()
-        return next
+    fun select(prefs: SharedPreferences, theme: AppTheme) {
+        currentTheme = theme
+        prefs.edit().putString(PREF_KEY, theme.id).apply()
     }
 }

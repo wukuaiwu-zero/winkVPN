@@ -62,7 +62,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val glass = ThemeStore.currentTheme == AppTheme.GLASS
-        if (glass) GlassConfig.isDark = true
+        GlassConfig.isDark = P.IS_DARK
         rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             if (!glass) setBackgroundColor(Color.parseColor(P.BG))
@@ -89,24 +89,18 @@ class MainActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor(P.TEXT))
         }
-        val themeSwitchBtn = TextView(this).apply {
-            text = ThemeStore.currentTheme.chipText
-            textSize = 11f
-            typeface = Typeface.DEFAULT_BOLD
-            val isSilver = ThemeStore.currentTheme == AppTheme.SILVER
-            setTextColor(Color.parseColor(if (P.IS_DARK || isSilver) P.CYAN_INK else P.TEXT_SEC))
-            background = rippleSurface(if (isSilver) P.SURFACE else P.WELL, P.BORDER, P.RIPPLE, 999f)
-            setPadding(dp(11), dp(6), dp(11), dp(6))
-            setOnClickListener {
-                it.hapticTap()
-                val next = ThemeStore.toggle(prefs)
-                toast("已切换至 ${next.label} 主题")
-                recreate()
-            }
+        val more = TextView(this).apply {
+            text = "•••"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            contentDescription = "更多设置"
+            setTextColor(Color.parseColor(P.TEXT))
+            background = rippleSurface(P.WELL, P.BORDER, P.RIPPLE, 999f)
+            setOnClickListener { showMenu(it) }
         }
         header.addView(logoWrap, LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(10) })
         header.addView(brandTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(themeSwitchBtn)
+        header.addView(more, LinearLayout.LayoutParams(dp(48), dp(40)))
         rootLayout.addView(header)
 
         // 2-Tab Segmented Switcher (Proxy first, remembered across launches)
@@ -140,7 +134,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        proxyTab = ProxyTabController(this, prefs, rootLayout)
+        proxyTab = ProxyTabController(this, prefs)
         remoteTab = RemoteTabController(this, prefs, rootLayout)
         proxyScroll = proxyTab.buildView()
         remoteScroll = remoteTab.buildView()
@@ -163,6 +157,15 @@ class MainActivity : AppCompatActivity() {
         switchTab(if (intent.getBooleanExtra("remote", false) || savedTab == TAB_REMOTE) TAB_REMOTE else TAB_PROXY, save = false)
         proxyTab.refreshUI()
         remoteTab.updateHeader()
+    }
+
+    private fun showMenu(anchor: View) {
+        showWinkMenu(anchor, if (activeTab == TAB_PROXY) proxyTab else null) { theme ->
+            if (theme != ThemeStore.currentTheme) {
+                ThemeStore.select(prefs, theme)
+                recreate()
+            }
+        }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {

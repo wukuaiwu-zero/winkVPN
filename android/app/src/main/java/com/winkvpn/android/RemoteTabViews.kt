@@ -233,7 +233,7 @@ internal class RemoteTabViews {
         }
         gwDeck.addView(
             remoteOrbital,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(150)).apply {
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(204)).apply {
                 bottomMargin = ctx.dp(8)
             }
         )
@@ -325,7 +325,8 @@ internal class RemoteTabViews {
 
         telRow.addView(natWell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.45f).apply { rightMargin = ctx.dp(8) })
         telRow.addView(statsCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        gwDeck.addView(telRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        val diagnostics = ctx.makeObsidianDeck()
+        diagnostics.addView(telRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = ctx.dp(10)
         })
 
@@ -333,11 +334,7 @@ internal class RemoteTabViews {
         remoteWaveform = PulseWaveformView(ctx).apply {
             background = ctx.roundedSurface(P.CABIN_WELL, P.CABIN_BORDER, 12f, 1)
         }
-        gwDeck.addView(remoteWaveform, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(46)))
-
-        remoteOnlineWrap.addView(gwDeck, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = ctx.dp(14)
-        })
+        diagnostics.addView(remoteWaveform, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(46)))
 
         // B2. Quick Node List Card
         val nodeListCard = ctx.makeWhiteCard()
@@ -362,10 +359,6 @@ internal class RemoteTabViews {
 
         remoteNodeListWrap = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         nodeListCard.addView(remoteNodeListWrap)
-        remoteOnlineWrap.addView(nodeListCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = ctx.dp(14)
-        })
-
         // B3. Remote PC Power Dock
         val powerCard = ctx.makeWhiteCard()
         val pHead = LinearLayout(ctx).apply {
@@ -400,7 +393,20 @@ internal class RemoteTabViews {
         pRow.addView(shutdownBtn, LinearLayout.LayoutParams(0, ctx.dp(42), 1f).apply { rightMargin = ctx.dp(7) })
         pRow.addView(cancelBtn, LinearLayout.LayoutParams(0, ctx.dp(42), 1f))
         powerCard.addView(pRow)
-        remoteOnlineWrap.addView(powerCard)
+        val pages = listOf(gwDeck, nodeListCard, diagnostics, powerCard)
+        val sections = dev.liquidglass.components.GlassTabs(ctx).apply {
+            options = listOf("加速", "节点", "链路", "电源")
+            onSelectionChanged = { index, _ ->
+                pages.forEachIndexed { i, page -> page.visibility = if (index == i) View.VISIBLE else View.GONE }
+            }
+        }
+        remoteOnlineWrap.addView(sections, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(48)).apply {
+            bottomMargin = ctx.dp(10)
+        })
+        pages.forEachIndexed { i, page ->
+            page.visibility = if (i == 0) View.VISIBLE else View.GONE
+            remoteOnlineWrap.addView(page)
+        }
 
         content.addView(remoteOnlineWrap)
         scroll.addView(content)

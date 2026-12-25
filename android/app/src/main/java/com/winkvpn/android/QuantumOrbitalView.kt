@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
@@ -58,7 +60,7 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         color = Color.WHITE
     }
-    private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val subPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         textSize = 9.5f * density
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -74,6 +76,7 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
     }
 
     fun setState(isActive: Boolean, title: String, metric: String, subtitle: String) {
+        contentDescription = "$title，$metric，$subtitle"
         active = isActive
         stateLabel = title
         metricLabel = metric
@@ -94,29 +97,21 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         }
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        startSpin()
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isVisible) startSpin() else stopSpin()
     }
 
     override fun onDetachedFromWindow() {
         stopSpin()
         surgeAnimator?.cancel()
         surgeAnimator = null
+        surgeProgress = 1f
         super.onDetachedFromWindow()
     }
 
-    override fun onVisibilityChanged(changedView: View, visibility: Int) {
-        super.onVisibilityChanged(changedView, visibility)
-        if (visibility == VISIBLE && isAttachedToWindow) {
-            startSpin()
-        } else {
-            stopSpin()
-        }
-    }
-
     private fun startSpin() {
-        if (spinAnimator?.isRunning == true) return
+        if (!ValueAnimator.areAnimatorsEnabled() || spinAnimator?.isRunning == true) return
         spinAnimator = ValueAnimator.ofFloat(0f, 360f).apply {
             duration = 14000L
             repeatCount = ValueAnimator.INFINITE
@@ -126,6 +121,7 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
                 invalidate()
             }
             start()
+            currentPlayTime = (spinDeg / 360f * duration).toLong()
         }
     }
 
@@ -147,6 +143,11 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         val activeColor = Color.parseColor(P.ORB_ACTIVE)
         val isLightCabin = !P.IS_CABIN_DARK
         val isKirby = ThemeStore.currentTheme == AppTheme.KIRBY
+
+        if (ThemeStore.currentTheme == AppTheme.GLASS) {
+            drawGalaxy(canvas, cx, cy, maxR, if (active) activeColor else ringA, ringB)
+            return
+        }
 
         // Soft ambient halo behind dial
         val haloColor = if (active) activeColor else ringA
@@ -239,6 +240,162 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
             canvas.drawText(metricLabel, cx, cy + 6f * density, metricPaint)
             canvas.drawText(subLabel, cx, cy + 21f * density, subPaint)
         }
+    }
+
+    // Unit-radius gradient scaled in canvas space, shared by the core and comet heads.
+    private val aura = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(0f, 0f, 1f, intArrayOf(0xFF8EEFFF.toInt(), 0x995D8BFF.toInt(),
+            0x446F53F9, 0x006F53F9), null, Shader.TileMode.CLAMP)
+    }
+
+    private fun glow(canvas: Canvas, x: Float, y: Float, radius: Float, opacity: Int) {
+        canvas.save()
+        canvas.translate(x, y)
+        canvas.scale(radius, radius)
+        aura.alpha = opacity
+        canvas.drawCircle(0f, 0f, 1f, aura)
+        canvas.restore()
+    }
+
+    private fun drawGalaxy(canvas: Canvas, x: Float, y: Float, r: Float, ice: Int, violet: Int) {
+        val phase = Math.toRadians(spinDeg.toDouble())
+        val pulse = sin(phase * 4).toFloat()
+        val speed = if (active) 2 else 1
+        glow(canvas, x, y, r * (1.1f + .06f * pulse), if (active) 245 else 180)
+        for (i in 1..58) {
+            val px = width * ((i * 137 % 293) / 293f)
+            val py = height * ((i * 71 % 211) / 211f)
+            fillPaint.color = if (i % 3 == 0) violet else ice
+            fillPaint.alpha = 115 + (90 * sin(phase * 3 + i)).toInt()
+            if (i % 9 == 0) drawStar(canvas, px, py, density * 3, density * .8f, 4, fillPaint)
+            else canvas.drawCircle(px, py, density * (.45f + i % 4 * .18f), fillPaint)
+        }
+        val wide = minOf(x * .93f, r * 1.65f)
+        val tilt = -18f + 6f * sin(phase).toFloat()
+        val flatten = .46f + .04f * cos(phase).toFloat()
+        val core = minOf(r * .54f, wide * .43f)
+        // Far half passes behind the eclipsed core, near half sweeps across its lower edge.
+        canvas.save()
+        canvas.rotate(tilt, x, y)
+        orbit(canvas, x, y, wide, flatten, phase * speed, false, ice, violet)
+        canvas.restore()
+        canvas.save()
+        canvas.rotate(32f + 8f * pulse, x, y)
+        comet(canvas, x, y, wide * .85f, r * .68f, 210 - spinDeg * speed * 2, violet, -1)
+        canvas.restore()
+        glow(canvas, x, y, core * 1.48f, 230)
+        fillPaint.color = 0xFF09132B.toInt()
+        canvas.drawCircle(x, y, core, fillPaint)
+        glow(canvas, x, y, core, 48)
+        arcRect.set(x - core, y - core, x + core, y + core)
+        for (i in 1..6) {
+            ringPaint.color = ice
+            ringPaint.alpha = 185 / i
+            ringPaint.strokeWidth = density * i * i * .45f
+            canvas.drawArc(arcRect, 188f + 12f * pulse, 136f, false, ringPaint)
+        }
+        canvas.save()
+        canvas.rotate(tilt, x, y)
+        orbit(canvas, x, y, wide, flatten, phase * speed, true, ice, violet)
+        canvas.restore()
+        if (surgeProgress < 1f) {
+            ringPaint.color = ice
+            ringPaint.alpha = ((1f - surgeProgress) * 240).toInt()
+            ringPaint.strokeWidth = density * 3
+            canvas.drawCircle(x, y, r * (.56f + surgeProgress * .48f), ringPaint)
+        }
+        statePaint.color = ice
+        subPaint.color = 0xFFD5DDF9.toInt()
+        statePaint.textSize = 11f * density
+        metricPaint.textSize = minOf(22f * density, core * 1.56f / maxOf(1, metricLabel.length) / .64f)
+        canvas.drawText(stateLabel, x, y - 19 * density, statePaint)
+        canvas.drawText(metricLabel, x, y + 7 * density, metricPaint)
+        subPaint.textSize = 10f * density
+        if (cachedWidth != core || cachedLabel != subLabel) {
+            cachedWidth = core
+            cachedLabel = subLabel
+            detail = android.text.TextUtils.ellipsize(subLabel, subPaint, core * 1.65f,
+                android.text.TextUtils.TruncateAt.END).toString()
+        }
+        canvas.drawText(detail, x, y + 23 * density, subPaint)
+    }
+
+
+    private var cachedWidth = 0f
+    private var cachedLabel = ""
+    private var detail = ""
+    private val dustX = FloatArray(480) { cos(it * 2.399963).toFloat() }
+    private val dustY = FloatArray(480) { sin(it * 2.399963).toFloat() }
+    private val dust = FloatArray(480 * 2)
+
+    private fun orbit(canvas: Canvas, x: Float, y: Float, radius: Float, flatten: Float,
+                      phase: Double, near: Boolean, ice: Int, violet: Int) {
+        val start = if (near) 0f else 180f
+        for (band in 0..2) {
+            val rx = radius * (.76f + band * .11f)
+            val ry = rx * flatten
+            val tint = if (band == 1) ice else violet
+            arcRect.set(x - rx, y - ry, x + rx, y + ry)
+            ringPaint.color = tint
+            for (layer in 0..3) {
+                ringPaint.alpha = (if (near) 132 else 68) shr layer
+                ringPaint.strokeWidth = density * (.65f + layer * layer * .94f)
+                canvas.drawArc(arcRect, start, 180f, false, ringPaint)
+            }
+            // Integer revolution counts keep every stream continuous at the animation seam.
+            val head = phase * (4 - band) + band * 2.2
+            var count = 0
+            val c = cos(head).toFloat()
+            val s = sin(head).toFloat()
+            for (i in dustX.indices) {
+                val depth = dustX[i] * s + dustY[i] * c
+                if ((depth >= 0) != near) continue
+                val spread = ((i * 139 % 311) / 311f - .5f)
+                dust[count++] = x + (dustX[i] * c - dustY[i] * s) * (rx + spread * radius * .14f)
+                dust[count++] = y + (depth * ry + spread * radius * .18f).toFloat()
+            }
+            ringPaint.strokeWidth = density * (if (near) 1.05f else .7f)
+            ringPaint.alpha = if (near) 156 else 92
+            canvas.drawPoints(dust, 0, count, ringPaint)
+            for (i in 0..26) {
+                val angle = head - (26 - i) * .052
+                if ((sin(angle) >= 0) != near) continue
+                ringPaint.strokeWidth = density * (.4f + i * (if (near) .115f else .062f))
+                ringPaint.alpha = 15 + i * 9
+                canvas.drawArc(arcRect, Math.toDegrees(angle).toFloat() - 3f, 3.2f, false, ringPaint)
+            }
+            val depth = sin(head)
+            if ((depth >= 0) != near) continue
+            val px = x + (rx * cos(head)).toFloat()
+            val py = y + (ry * depth).toFloat()
+            val size = density * (1f + .45f * depth.toFloat())
+            glow(canvas, px, py, size * 17, 255)
+            fillPaint.color = Color.WHITE
+            canvas.drawCircle(px, py, size * 2.2f, fillPaint)
+            drawStar(canvas, px, py, size * 8, size, 4, fillPaint)
+        }
+    }
+
+    private fun comet(canvas: Canvas, x: Float, y: Float, rx: Float, ry: Float, angle: Float, color: Int, direction: Int = 1) {
+        arcRect.set(x - rx, y - ry, x + rx, y + ry)
+        ringPaint.color = color
+        ringPaint.alpha = 68
+        ringPaint.strokeWidth = density
+        canvas.drawOval(arcRect, ringPaint)
+        for (i in 0 until 36) {
+            ringPaint.alpha = 8 + i * 7
+            ringPaint.strokeWidth = density * (.55f + .057f * i)
+            canvas.drawArc(arcRect, angle - direction * (36 - i) * 3f, direction * 3.2f, false, ringPaint)
+        }
+        val rad = Math.toRadians(angle.toDouble())
+        val px = x + rx * cos(rad).toFloat()
+        val py = y + ry * sin(rad).toFloat()
+        glow(canvas, px, py, density * 16, 255)
+        fillPaint.color = color
+        canvas.drawCircle(px, py, density * 3.6f, fillPaint)
+        fillPaint.color = Color.WHITE
+        canvas.drawCircle(px, py, density * 2.2f, fillPaint)
+        drawStar(canvas, px, py, density * 7, density, 4, fillPaint)
     }
 
     private fun drawStar(canvas: Canvas, cx: Float, cy: Float, outerR: Float, innerR: Float, points: Int, paint: Paint) {

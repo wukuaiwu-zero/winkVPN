@@ -246,7 +246,7 @@ internal fun Context.rippleSurface(
 
 internal fun Context.makeObsidianDeck(): LinearLayout {
     if (ThemeStore.currentTheme == AppTheme.GLASS) {
-        return LiquidPanel(this).apply {
+        return liquidPanel().apply {
             setPadding(context.dp(16), context.dp(15), context.dp(16), context.dp(15))
         }
     }
@@ -274,7 +274,7 @@ internal fun Context.makeObsidianDeck(): LinearLayout {
 
 internal fun Context.makeWhiteCard(): LinearLayout {
     if (ThemeStore.currentTheme == AppTheme.GLASS) {
-        return LiquidPanel(this).apply {
+        return liquidPanel().apply {
             setPadding(context.dp(15), context.dp(14), context.dp(15), context.dp(14))
         }
     }
