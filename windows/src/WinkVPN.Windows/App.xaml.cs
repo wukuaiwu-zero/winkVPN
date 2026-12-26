@@ -57,7 +57,7 @@ public partial class App : Application
 
             ThemeManager.Apply(settings.Theme);
 
-            var (corePath, coreWarn) = CoreAssetsExtractor.EnsureCore(_store.DataDir);
+            var (corePath, coreWarn) = await Task.Run(() => CoreAssetsExtractor.EnsureCore(_store.DataDir));
             var gateway = new WindowsGatewayManager();
             var supervisor = new WindowsProcessSupervisor();
             var runner = new SingBoxRunner(corePath, _store.DataDir, supervisor);
@@ -65,14 +65,15 @@ public partial class App : Application
             if (!string.IsNullOrEmpty(coreWarn))
                 runner.AppendLog("[WinkVPN] " + coreWarn);
 
-            gateway.RepairLogonLimit();
+            // Non-blocking logon task limit check on background thread so startup never stalls on schtasks/COM
+            _ = Task.Run(() => gateway.RepairLogonLimit());
 
-            _controller = new WinkController(
+            _controller = await Task.Run(() => new WinkController(
                 _store,
                 runner,
                 gateway,
                 onState: UpdateTrayTooltip,
-                onExit: () => Dispatcher.InvokeAsync(RequestExit));
+                onExit: () => Dispatcher.InvokeAsync(RequestExit)));
 
             // Start embedded LAN Kestrel HTTP API server for Android App & mobile browser remote
             try

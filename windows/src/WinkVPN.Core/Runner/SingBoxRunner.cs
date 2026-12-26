@@ -40,6 +40,8 @@ public sealed partial class SingBoxRunner
     private readonly string _dataDir;
     private readonly IProcessSupervisor _supervisor;
     private readonly HttpClient _httpClient = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(6) };
+    private readonly HttpClient _streamClient = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };
+    private readonly HttpClient _consoleClient = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromMilliseconds(1500) };
     private readonly List<string> _logs = [];
 
     private Process? _proc;
@@ -513,13 +515,12 @@ public sealed partial class SingBoxRunner
 
     private async Task WatchTrafficAsync(CancellationToken ct, int port)
     {
-        using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };
         var url = $"http://127.0.0.1:{port}/traffic";
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                using var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                using var resp = await _streamClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode) { await Task.Delay(800, ct).ConfigureAwait(false); continue; }
                 await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                 using var reader = new StreamReader(stream);
@@ -546,7 +547,6 @@ public sealed partial class SingBoxRunner
 
     private async Task WatchConsoleAsync(CancellationToken ct, int port, string ip)
     {
-        using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromMilliseconds(1500) };
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         var url = $"http://127.0.0.1:{port}/connections";
         Dictionary<string, ByteCounters>? previous = null;
@@ -565,7 +565,7 @@ public sealed partial class SingBoxRunner
             ConsoleStats? stats = null;
             try
             {
-                using var resp = await client.GetAsync(url, ct).ConfigureAwait(false);
+                using var resp = await _consoleClient.GetAsync(url, ct).ConfigureAwait(false);
                 if (resp.IsSuccessStatusCode)
                 {
                     await using var s = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
@@ -604,5 +604,5 @@ public sealed partial class SingBoxRunner
         return port;
     }
 
-    private static string StripAnsi(string s) => AnsiRegex().Replace(s, "");
+    private static string StripAnsi(string s) => s.Contains('\x1b') ? AnsiRegex().Replace(s, "") : s;
 }

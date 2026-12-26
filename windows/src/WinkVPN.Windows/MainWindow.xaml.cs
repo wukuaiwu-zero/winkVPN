@@ -15,6 +15,9 @@ namespace WinkVPN.Windows;
 
 public partial class MainWindow : Window
 {
+    private static readonly TimeSpan ActivePollInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan IdlePollInterval = TimeSpan.FromSeconds(3);
+
     private readonly MainViewModel _vm;
     private readonly Func<int> _getListeningPort;
     private readonly Action _requestExit;
@@ -22,6 +25,8 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _pollTimer;
     private bool _suppressDownloadSync;
     private bool _allowExit;
+    private bool _isPolling;
+    private bool _pollQueued;
 
     public MainViewModel ViewModel => _vm;
 
@@ -40,18 +45,23 @@ public partial class MainWindow : Window
         DataContext = _vm;
 
         SourceInitialized += (_, _) => ThemeManager.ApplyWindowDwm(this);
-        StateChanged += (_, _) => UpdateMaxRestoreGlyph();
+        StateChanged += (_, _) =>
+        {
+            UpdateMaxRestoreGlyph();
+            UpdatePollingState();
+        };
+        IsVisibleChanged += (_, _) => UpdatePollingState();
         PreviewKeyDown += OnWindowKeyDown;
 
         _vm.Controller.StateChanged += OnControllerStateChanged;
         ThemeManager.ThemeChanged += OnThemeChanged;
 
-        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _pollTimer.Tick += (_, _) => PollNow();
-        _pollTimer.Start();
+        _pollTimer = new DispatcherTimer { Interval = ActivePollInterval };
+        _pollTimer.Tick += (_, _) => _ = PollAsync();
 
         SyncDownloadCombo();
         UpdateMaxRestoreGlyph();
+        UpdatePollingState();
     }
 
     public void AllowCloseAndShutdown()
@@ -63,15 +73,6 @@ public partial class MainWindow : Window
         ThemeManager.ThemeChanged -= OnThemeChanged;
     }
 
-    private void OnThemeChanged(ThemeSpec _)
-    {
-        Dispatcher.InvokeAsync(() =>
-        {
-            _vm.ForceRefreshThemeBindings();
-            PollNow();
-        });
-    }
-
     public void RestoreFromTray()
     {
         Show();
@@ -81,7 +82,8 @@ public partial class MainWindow : Window
         Topmost = true;
         Topmost = false;
         Focus();
-        PollNow();
+        UpdatePollingState();
+        _ = PollAsync();
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -97,14 +99,69 @@ public partial class MainWindow : Window
 
     private void OnControllerStateChanged()
     {
-        Dispatcher.InvokeAsync(PollNow);
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (IsVisible && WindowState != WindowState.Minimized)
+                _ = PollAsync();
+        });
     }
 
-    private void PollNow()
+    private void OnThemeChanged(ThemeSpec _)
     {
-        _vm.RefreshStatus();
-        SyncDownloadCombo();
-        _onStatusPolled(_vm.IsBoosting, _vm.Status.SelectedTag);
+        Dispatcher.InvokeAsync(() =>
+        {
+            _vm.ForceRefreshThemeBindings();
+            SyncDownloadCombo();
+        });
+    }
+
+    private void UpdatePollingState()
+    {
+        if (_allowExit || !IsVisible || WindowState == WindowState.Minimized)
+        {
+            if (_pollTimer.IsEnabled) _pollTimer.Stop();
+            return;
+        }
+
+        var desired = (_vm.IsBoosting || _vm.HasIdleCountdown) ? ActivePollInterval : IdlePollInterval;
+        if (_pollTimer.Interval != desired) _pollTimer.Interval = desired;
+        if (!_pollTimer.IsEnabled) _pollTimer.Start();
+    }
+
+    /// <summary>
+    /// Fetches gateway/network/process status off the UI thread so WPF stays 60fps-responsive
+    /// and never stalls on Win32 IP Helper / process / registry checks.
+    /// </summary>
+    private async Task PollAsync()
+    {
+        if (_allowExit) return;
+        if (_isPolling)
+        {
+            _pollQueued = true;
+            return;
+        }
+
+        _isPolling = true;
+        try
+        {
+            var status = await Task.Run(() => _vm.Controller.GetStatus()).ConfigureAwait(true);
+            if (_allowExit) return;
+
+            _vm.ApplyStatus(status);
+            SyncDownloadCombo();
+            _onStatusPolled(_vm.IsBoosting, status.SelectedTag);
+            UpdatePollingState();
+        }
+        catch { }
+        finally
+        {
+            _isPolling = false;
+            if (_pollQueued && !_allowExit && IsVisible && WindowState != WindowState.Minimized)
+            {
+                _pollQueued = false;
+                _ = PollAsync();
+            }
+        }
     }
 
     private void SyncDownloadCombo()
@@ -134,7 +191,7 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.F5)
         {
-            PollNow();
+            _ = PollAsync();
             _vm.ShowToast("状态已刷新");
             e.Handled = true;
         }
@@ -162,7 +219,11 @@ public partial class MainWindow : Window
 
     // --- Hero & Setup Actions ---
 
-    private async void OnToggleBoostClick(object sender, RoutedEventArgs e) => await _vm.ToggleBoostAsync();
+    private async void OnToggleBoostClick(object sender, RoutedEventArgs e)
+    {
+        await _vm.ToggleBoostAsync();
+        UpdatePollingState();
+    }
 
     private async void OnSwitchToGatewayClick(object sender, RoutedEventArgs e) =>
         await _vm.SwitchEngineModeAsync(WinkModes.ConsoleOnly);
@@ -241,6 +302,6 @@ public partial class MainWindow : Window
     {
         dialog.Owner = this;
         dialog.ShowDialog();
-        PollNow();
+        _ = PollAsync();
     }
 }

@@ -133,11 +133,14 @@ public sealed class MainViewModel : ViewModelBase
 
     private readonly WinkController _controller;
     private readonly Dictionary<string, NodeMeasurement> _measurements = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, object?> _propCache = new(StringComparer.Ordinal);
     private CancellationTokenSource? _batchCts;
     private int _batchDone;
     private int _batchTotal;
     private DateTimeOffset _quietSince;
     private bool _quietAlertShown;
+    private (int Count, long LastAt, long LastDown, long LastUp) _lastThroughputSig;
+    private (int Count, long LastAt, long LastRtt) _lastPulseSig;
 
     public WinkController Controller => _controller;
 
@@ -147,7 +150,18 @@ public sealed class MainViewModel : ViewModelBase
     public string AppVersion { get; } = typeof(MainViewModel).Assembly.GetName().Version?.ToString(3) ?? "3.2.4";
 
     private bool _busy;
-    public bool Busy { get => _busy; private set { if (Set(ref _busy, value)) Raise(nameof(CanToggleBoost)); } }
+    public bool Busy
+    {
+        get => _busy;
+        private set
+        {
+            if (Set(ref _busy, value))
+            {
+                RaiseIfChanged(nameof(CanToggleBoost), CanToggleBoost);
+                RaiseIfChanged(nameof(BoostButtonText), BoostButtonText);
+            }
+        }
+    }
 
     private string _scene = "download"; // download | game
     public string Scene
@@ -399,9 +413,11 @@ public sealed class MainViewModel : ViewModelBase
         });
     }
 
-    public void RefreshStatus()
+    public void RefreshStatus() => ApplyStatus(_controller.GetStatus());
+
+    public void ApplyStatus(StatusResponse next)
     {
-        _status = _controller.GetStatus();
+        _status = next;
         CheckQuietDownloadAlert();
         RefreshView();
     }
@@ -425,71 +441,99 @@ public sealed class MainViewModel : ViewModelBase
         }
     }
 
+    private void RaiseIfChanged<T>(string propName, T currentValue)
+    {
+        if (_propCache.TryGetValue(propName, out var prev) && EqualityComparer<T>.Default.Equals((T?)prev, currentValue))
+            return;
+        _propCache[propName] = currentValue;
+        Raise(propName);
+    }
+
     private void RefreshView()
     {
         RebuildSetupRows();
         RefreshAllNodeTags();
         RefreshNodes();
 
-        Raise(nameof(HostBadge));
-        Raise(nameof(AdminBadge));
-        Raise(nameof(ShowAdminElevateButton));
-        Raise(nameof(HasNotice));
-        Raise(nameof(NoticeText));
-        Raise(nameof(NoticeIsBlocking));
-        Raise(nameof(HasIdleCountdown));
-        Raise(nameof(IdleCountdownText));
-        Raise(nameof(IsBoosting));
-        Raise(nameof(IsGatewayMode));
-        Raise(nameof(IsDownloadMode));
-        Raise(nameof(GatewayModeLabel));
-        Raise(nameof(CanToggleBoost));
-        Raise(nameof(Headline));
-        Raise(nameof(Subtitle));
-        Raise(nameof(BoostButtonText));
-        Raise(nameof(ElapsedText));
-        Raise(nameof(ShowLiveConsoleSummary));
-        Raise(nameof(SetupCardTitle));
-        Raise(nameof(NextStepHint));
-        Raise(nameof(ServiceLabel));
-        Raise(nameof(PcStateText));
-        Raise(nameof(ConsoleStateText));
-        Raise(nameof(NodeStateText));
-        Raise(nameof(DownRateText));
-        Raise(nameof(UpRateText));
-        Raise(nameof(ThroughputHistory));
-        Raise(nameof(ShowPulseStrip));
-        Raise(nameof(ProbeKindText));
-        Raise(nameof(PulseRttText));
-        Raise(nameof(PulseAvgText));
-        Raise(nameof(PulseJitterText));
-        Raise(nameof(PulseLossText));
-        Raise(nameof(PulseLockNote));
-        Raise(nameof(PulsePoints));
-        Raise(nameof(IsSplitActive));
-        Raise(nameof(StrategyButtonText));
-        Raise(nameof(IsCurrentFavorite));
-        Raise(nameof(FavoriteButtonText));
-        Raise(nameof(ShowFavoriteButton));
-        Raise(nameof(SmartButtonText));
-        Raise(nameof(HasNodes));
-        Raise(nameof(HasSessions));
-        Raise(nameof(ShowEditAddressButton));
-        Raise(nameof(IsDownloadScene));
-        Raise(nameof(IsGameScene));
-        Raise(nameof(SelectedDownloadTag));
-        Raise(nameof(NodeListTitle));
-        Raise(nameof(NodeCountText));
-        Raise(nameof(ExpandButtonText));
-        Raise(nameof(ShowExpandButton));
-        Raise(nameof(MetaColumnHeader));
-        Raise(nameof(QualityColumnHeader));
-        Raise(nameof(DelayColumnHeader));
-        Raise(nameof(IsBatchRunning));
-        Raise(nameof(BatchButtonText));
-        Raise(nameof(ShowBatchButton));
-        Raise(nameof(EmptyNodesText));
-        Raise(nameof(FooterHintText));
+        RaiseIfChanged(nameof(HostBadge), HostBadge);
+        RaiseIfChanged(nameof(AdminBadge), AdminBadge);
+        RaiseIfChanged(nameof(ShowAdminElevateButton), ShowAdminElevateButton);
+        RaiseIfChanged(nameof(HasNotice), HasNotice);
+        RaiseIfChanged(nameof(NoticeText), NoticeText);
+        RaiseIfChanged(nameof(NoticeIsBlocking), NoticeIsBlocking);
+        RaiseIfChanged(nameof(HasIdleCountdown), HasIdleCountdown);
+        RaiseIfChanged(nameof(IdleCountdownText), IdleCountdownText);
+        RaiseIfChanged(nameof(IsBoosting), IsBoosting);
+        RaiseIfChanged(nameof(IsGatewayMode), IsGatewayMode);
+        RaiseIfChanged(nameof(IsDownloadMode), IsDownloadMode);
+        RaiseIfChanged(nameof(GatewayModeLabel), GatewayModeLabel);
+        RaiseIfChanged(nameof(CanToggleBoost), CanToggleBoost);
+        RaiseIfChanged(nameof(Headline), Headline);
+        RaiseIfChanged(nameof(Subtitle), Subtitle);
+        RaiseIfChanged(nameof(BoostButtonText), BoostButtonText);
+        RaiseIfChanged(nameof(ElapsedText), ElapsedText);
+        RaiseIfChanged(nameof(ShowLiveConsoleSummary), ShowLiveConsoleSummary);
+        RaiseIfChanged(nameof(SetupCardTitle), SetupCardTitle);
+        RaiseIfChanged(nameof(NextStepHint), NextStepHint);
+        RaiseIfChanged(nameof(ServiceLabel), ServiceLabel);
+        RaiseIfChanged(nameof(PcStateText), PcStateText);
+        RaiseIfChanged(nameof(ConsoleStateText), ConsoleStateText);
+        RaiseIfChanged(nameof(NodeStateText), NodeStateText);
+        RaiseIfChanged(nameof(DownRateText), DownRateText);
+        RaiseIfChanged(nameof(UpRateText), UpRateText);
+
+        var hist = ThroughputHistory;
+        var throughputSig = hist.Count > 0
+            ? (hist.Count, hist[^1].At, hist[^1].Down, hist[^1].Up)
+            : (0, 0L, 0L, 0L);
+        if (throughputSig != _lastThroughputSig)
+        {
+            _lastThroughputSig = throughputSig;
+            Raise(nameof(ThroughputHistory));
+        }
+
+        RaiseIfChanged(nameof(ShowPulseStrip), ShowPulseStrip);
+        RaiseIfChanged(nameof(ProbeKindText), ProbeKindText);
+        RaiseIfChanged(nameof(PulseRttText), PulseRttText);
+        RaiseIfChanged(nameof(PulseAvgText), PulseAvgText);
+        RaiseIfChanged(nameof(PulseJitterText), PulseJitterText);
+        RaiseIfChanged(nameof(PulseLossText), PulseLossText);
+        RaiseIfChanged(nameof(PulseLockNote), PulseLockNote);
+
+        var pts = PulsePoints;
+        var pulseSig = pts.Count > 0
+            ? (pts.Count, pts[^1].At, pts[^1].RttMs)
+            : (0, 0L, 0L);
+        if (pulseSig != _lastPulseSig)
+        {
+            _lastPulseSig = pulseSig;
+            Raise(nameof(PulsePoints));
+        }
+
+        RaiseIfChanged(nameof(IsSplitActive), IsSplitActive);
+        RaiseIfChanged(nameof(StrategyButtonText), StrategyButtonText);
+        RaiseIfChanged(nameof(IsCurrentFavorite), IsCurrentFavorite);
+        RaiseIfChanged(nameof(FavoriteButtonText), FavoriteButtonText);
+        RaiseIfChanged(nameof(ShowFavoriteButton), ShowFavoriteButton);
+        RaiseIfChanged(nameof(SmartButtonText), SmartButtonText);
+        RaiseIfChanged(nameof(HasNodes), HasNodes);
+        RaiseIfChanged(nameof(HasSessions), HasSessions);
+        RaiseIfChanged(nameof(ShowEditAddressButton), ShowEditAddressButton);
+        RaiseIfChanged(nameof(IsDownloadScene), IsDownloadScene);
+        RaiseIfChanged(nameof(IsGameScene), IsGameScene);
+        RaiseIfChanged(nameof(SelectedDownloadTag), SelectedDownloadTag);
+        RaiseIfChanged(nameof(NodeListTitle), NodeListTitle);
+        RaiseIfChanged(nameof(NodeCountText), NodeCountText);
+        RaiseIfChanged(nameof(ExpandButtonText), ExpandButtonText);
+        RaiseIfChanged(nameof(ShowExpandButton), ShowExpandButton);
+        RaiseIfChanged(nameof(MetaColumnHeader), MetaColumnHeader);
+        RaiseIfChanged(nameof(QualityColumnHeader), QualityColumnHeader);
+        RaiseIfChanged(nameof(DelayColumnHeader), DelayColumnHeader);
+        RaiseIfChanged(nameof(IsBatchRunning), IsBatchRunning);
+        RaiseIfChanged(nameof(BatchButtonText), BatchButtonText);
+        RaiseIfChanged(nameof(ShowBatchButton), ShowBatchButton);
+        RaiseIfChanged(nameof(EmptyNodesText), EmptyNodesText);
+        RaiseIfChanged(nameof(FooterHintText), FooterHintText);
     }
 
     private void RebuildSetupRows()
@@ -523,13 +567,20 @@ public sealed class MainViewModel : ViewModelBase
             NextStepHint = "Switch 手动填写以上参数，代理设为关闭；停止加速前请切回日常 Wi-Fi。";
         }
 
-        if (SetupRows.Count == next.Count &&
-            Enumerable.Range(0, next.Count).All(i =>
-                SetupRows[i].Key == next[i].Key &&
-                SetupRows[i].Value == next[i].Value &&
-                SetupRows[i].Copyable == next[i].Copyable))
+        if (SetupRows.Count == next.Count)
         {
-            return;
+            var same = true;
+            for (var i = 0; i < next.Count; i++)
+            {
+                if (SetupRows[i].Key != next[i].Key ||
+                    SetupRows[i].Value != next[i].Value ||
+                    SetupRows[i].Copyable != next[i].Copyable)
+                {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return;
         }
 
         SetupRows.Clear();
@@ -626,6 +677,7 @@ public sealed class MainViewModel : ViewModelBase
 
     public void ForceRefreshThemeBindings()
     {
+        _propCache.Remove(nameof(NoticeIsBlocking));
         VisibleNodes.Clear();
         RefreshNodes();
         Raise(nameof(NoticeIsBlocking));
@@ -636,8 +688,18 @@ public sealed class MainViewModel : ViewModelBase
         var rows = FilteredNodes();
         var learnedBest = _status.Learned.TryGetValue(Scene, out var b) ? b : "";
 
-        var sameOrder = VisibleNodes.Count == rows.Count &&
-            Enumerable.Range(0, rows.Count).All(i => VisibleNodes[i].Tag == rows[i].Tag);
+        var sameOrder = VisibleNodes.Count == rows.Count;
+        if (sameOrder)
+        {
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (VisibleNodes[i].Tag != rows[i].Tag)
+                {
+                    sameOrder = false;
+                    break;
+                }
+            }
+        }
 
         if (!sameOrder) VisibleNodes.Clear();
 
@@ -701,14 +763,14 @@ public sealed class MainViewModel : ViewModelBase
             }
         }
 
-        Raise(nameof(NodeCountText));
-        Raise(nameof(HasVisibleNodes));
-        Raise(nameof(ShowEmptyNodes));
-        Raise(nameof(ShowExpandButton));
-        Raise(nameof(NodeListTitle));
-        Raise(nameof(MetaColumnHeader));
-        Raise(nameof(QualityColumnHeader));
-        Raise(nameof(DelayColumnHeader));
+        RaiseIfChanged(nameof(NodeCountText), NodeCountText);
+        RaiseIfChanged(nameof(HasVisibleNodes), HasVisibleNodes);
+        RaiseIfChanged(nameof(ShowEmptyNodes), ShowEmptyNodes);
+        RaiseIfChanged(nameof(ShowExpandButton), ShowExpandButton);
+        RaiseIfChanged(nameof(NodeListTitle), NodeListTitle);
+        RaiseIfChanged(nameof(MetaColumnHeader), MetaColumnHeader);
+        RaiseIfChanged(nameof(QualityColumnHeader), QualityColumnHeader);
+        RaiseIfChanged(nameof(DelayColumnHeader), DelayColumnHeader);
     }
 
     public void ToggleSort(string field)

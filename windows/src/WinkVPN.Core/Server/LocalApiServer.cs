@@ -89,7 +89,7 @@ public sealed class LocalApiServer : IAsyncDisposable
                         return;
                     }
                     var hostStr = remoteIp.ToString();
-                    var trusted = controller.Store.Get().TrustedIps;
+                    var trusted = controller.Store.GetSnapshot().Settings.TrustedIps;
                     if (trusted is null || !trusted.Contains(hostStr))
                     {
                         if (path == "/api/status")
@@ -412,7 +412,7 @@ public sealed class LocalApiServer : IAsyncDisposable
     {
         ctx.Response.StatusCode = code;
         ctx.Response.ContentType = "application/json; charset=utf-8";
-        return ctx.Response.WriteAsync(JsonSerializer.Serialize(payload, WinkJson.Compact));
+        return JsonSerializer.SerializeAsync(ctx.Response.Body, payload, WinkJson.Compact, ctx.RequestAborted);
     }
 
     private static Task WriteErrorAsync(HttpContext ctx, int code, string msg) =>

@@ -197,4 +197,76 @@ public sealed class ControllerAndApiTests
             Directory.Delete(dir, true);
         }
     }
+
+    [Fact]
+    public void SettingsStore_GetSnapshot_CachesSanitizedNodes_AndGetStatusScalesTo200Nodes()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "wink-perf-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var store = new SettingsStore(dir);
+            store.Update(s =>
+            {
+                s.Nodes = Enumerable.Range(1, 200).Select(i => new ProxyNode
+                {
+                    Tag = $"JP-{i:D3}",
+                    Type = "tuic",
+                    Server = $"jp{i}.secret.example",
+                    ServerPort = 443,
+                    SupportsUdp = true,
+                    Category = "gaming",
+                    Region = "日本",
+                    Tags = ["全协议UDP"],
+                    Outbound = new JsonObject
+                    {
+                        ["type"] = "tuic",
+                        ["tag"] = $"JP-{i:D3}",
+                        ["server"] = $"jp{i}.secret.example",
+                        ["server_port"] = 443,
+                        ["uuid"] = Guid.NewGuid().ToString(),
+                        ["password"] = "secret-pass",
+                    },
+                }).ToList();
+                s.SelectedTag = "JP-001";
+            });
+
+            var snap1 = store.GetSnapshot();
+            var snap2 = store.GetSnapshot();
+            Assert.Same(snap1.SanitizedNodes, snap2.SanitizedNodes);
+            Assert.Equal(200, snap1.SanitizedNodes.Count);
+            Assert.All(snap1.SanitizedNodes, n =>
+            {
+                Assert.Null(n.Outbound);
+                Assert.Null(n.Server);
+                Assert.Equal(0, n.ServerPort);
+            });
+
+            // Verify hot GetStatus() path with 200 nodes stays fast & avoids cloning node outbound trees
+            var runner = new SingBoxRunner("", dir);
+            var ctrl = new WinkController(store, runner, new StubGateway());
+            _ = ctrl.GetStatus(); // warm-up
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            StatusResponse? last = null;
+            for (var i = 0; i < 500; i++)
+                last = ctrl.GetStatus();
+            sw.Stop();
+
+            Assert.NotNull(last);
+            Assert.Equal(200, last!.Nodes.Count);
+            Assert.Same(snap1.SanitizedNodes, last.Nodes);
+            Assert.True(sw.ElapsedMilliseconds < 2000, $"500x GetStatus() took {sw.ElapsedMilliseconds}ms");
+
+            // Updating settings must invalidate cached sanitized nodes immediately
+            store.Update(s => s.Nodes.RemoveAt(0));
+            var snap3 = store.GetSnapshot();
+            Assert.NotSame(snap1.SanitizedNodes, snap3.SanitizedNodes);
+            Assert.Equal(199, snap3.SanitizedNodes.Count);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
 }

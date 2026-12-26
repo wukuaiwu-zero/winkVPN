@@ -39,22 +39,20 @@ public static class CoreAssetsExtractor
 
     private static void ExtractGzipIfNeeded(Stream gzStream, string targetPath)
     {
-        using var ms = new MemoryStream();
-        gzStream.CopyTo(ms);
-        var gzBytes = ms.ToArray();
-        var expectedHash = Convert.ToHexString(SHA256.HashData(gzBytes)).ToLowerInvariant();
+        // Stream-hash directly from the embedded resource stream (zero LOH MemoryStream/byte[] copies)
+        var expectedHash = Convert.ToHexString(SHA256.HashData(gzStream)).ToLowerInvariant();
         var stampPath = targetPath + ".sha256";
 
         if (File.Exists(stampPath) && File.ReadAllText(stampPath).Trim() == expectedHash
             && File.Exists(targetPath) && new FileInfo(targetPath).Length > 0)
             return;
 
+        gzStream.Position = 0;
         var tmp = targetPath + ".tmp";
-        using (var src = new MemoryStream(gzBytes))
-        using (var gz = new GZipStream(src, CompressionMode.Decompress))
-        using (var dst = File.Create(tmp))
+        using (var gz = new GZipStream(gzStream, CompressionMode.Decompress, leaveOpen: true))
+        using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 65536))
         {
-            gz.CopyTo(dst);
+            gz.CopyTo(dst, bufferSize: 65536);
         }
 
         File.Move(tmp, targetPath, overwrite: true);

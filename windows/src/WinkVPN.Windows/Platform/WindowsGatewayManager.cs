@@ -14,28 +14,55 @@ namespace WinkVPN.Windows.Platform;
 
 public sealed class WindowsGatewayManager : IGatewayManager
 {
+    private static readonly Lazy<bool> CachedIsAdmin = new(() =>
+    {
+        try
+        {
+            using var id = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
+    });
+
     private readonly object _lock = new();
+    private readonly object _lanCacheLock = new();
+    private readonly object _leishenLock = new();
     private ulong _enabledLanLuid;
     private List<SavedRoute> _tunRoutes = [];
     private GatewayJournal? _record;
     private string _statePath = "";
     private string _corePath = "";
 
-    public bool IsAdmin
+    private NetInfo? _lanCache;
+    private DateTimeOffset _lanCacheAt = DateTimeOffset.MinValue;
+    private List<string> _leishenDirs = [];
+    private DateTimeOffset _leishenScannedAt = DateTimeOffset.MinValue;
+
+    public WindowsGatewayManager()
     {
-        get
+        try
         {
-            try
-            {
-                using var id = WindowsIdentity.GetCurrent();
-                return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
-            }
-            catch
-            {
-                return false;
-            }
+            NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+            NetworkChange.NetworkAvailabilityChanged += OnNetworkChanged;
+        }
+        catch { }
+    }
+
+    private void OnNetworkChanged(object? sender, EventArgs e) => InvalidateLanCache();
+
+    private void InvalidateLanCache()
+    {
+        lock (_lanCacheLock)
+        {
+            _lanCache = null;
+            _lanCacheAt = DateTimeOffset.MinValue;
         }
     }
+
+    public bool IsAdmin => CachedIsAdmin.Value;
 
     public bool SupportsTun => true;
 
@@ -95,6 +122,24 @@ public sealed class WindowsGatewayManager : IGatewayManager
     }
 
     public NetInfo InspectLan()
+    {
+        var now = DateTimeOffset.UtcNow;
+        lock (_lanCacheLock)
+        {
+            if (_lanCache is not null && (now - _lanCacheAt) < TimeSpan.FromSeconds(2))
+                return _lanCache.Clone();
+        }
+
+        var fresh = InspectLanUncached();
+        lock (_lanCacheLock)
+        {
+            _lanCache = fresh.Clone();
+            _lanCacheAt = DateTimeOffset.UtcNow;
+        }
+        return fresh;
+    }
+
+    private NetInfo InspectLanUncached()
     {
         var isAdmin = IsAdmin;
         var bestIdx = GetBestInterfaceIndex();
@@ -162,10 +207,38 @@ public sealed class WindowsGatewayManager : IGatewayManager
             AddressValid = GatewayHelpers.ValidSwitchIp(info.SuggestedNsIp, info),
         };
 
-        var nic = FindInterfaceByIndex(info.InterfaceIndex);
-        if (nic is not null && nic.Name == info.InterfaceName && nic.OperationalStatus == OperationalStatus.Up)
+        // Single Win32 adapter enumeration per InspectLink call (previously enumerated up to 3x)
+        var nics = NetworkInterface.GetAllNetworkInterfaces();
+        var best = GetBestInterfaceIndex();
+        NetworkInterface? lanNic = null;
+        NetworkInterface? tunNic = null;
+        NetworkInterface? bestNic = null;
+        var tunIdx = 0;
+
+        foreach (var candidate in nics)
         {
-            foreach (var uni in nic.GetIPProperties().UnicastAddresses)
+            if (checkTun && tunNic is null && candidate.Name == "WinkTun")
+            {
+                tunNic = candidate;
+                if (candidate.OperationalStatus == OperationalStatus.Up)
+                    tunIdx = candidate.GetIPProperties().GetIPv4Properties()?.Index ?? 0;
+            }
+
+            if (lanNic is not null && (best <= 0 || bestNic is not null))
+                continue;
+
+            int? idx = null;
+            try { idx = candidate.GetIPProperties().GetIPv4Properties()?.Index; }
+            catch { }
+            if (idx is null) continue;
+
+            if (lanNic is null && idx.Value == info.InterfaceIndex) lanNic = candidate;
+            if (best > 0 && bestNic is null && idx.Value == best) bestNic = candidate;
+        }
+
+        if (lanNic is not null && lanNic.Name == info.InterfaceName && lanNic.OperationalStatus == OperationalStatus.Up)
+        {
+            foreach (var uni in lanNic.GetIPProperties().UnicastAddresses)
             {
                 if (uni.Address.AddressFamily == AddressFamily.InterNetwork
                     && uni.Address.ToString() == info.PcIp
@@ -180,25 +253,14 @@ public sealed class WindowsGatewayManager : IGatewayManager
         link.LanForwarding = ReadForwarding(info.InterfaceIndex);
         if (checkTun)
         {
-            link.TunForwarding = false;
-            var tun = FindInterfaceByName("WinkTun");
-            if (tun is not null && tun.OperationalStatus == OperationalStatus.Up)
-            {
-                var idx = tun.GetIPProperties().GetIPv4Properties()?.Index ?? 0;
-                link.TunForwarding = ReadForwarding(idx);
-            }
+            link.TunForwarding = tunIdx > 0 && ReadForwarding(tunIdx) == true;
         }
 
-        var best = GetBestInterfaceIndex();
-        if (best > 0)
+        if (best > 0 && bestNic is not null)
         {
-            var adapter = FindInterfaceByIndex(best);
-            if (adapter is not null)
-            {
-                link.RouteInterface = adapter.Name;
-                if ((checkTun && adapter.Name != "WinkTun") || (!checkTun && best != info.InterfaceIndex))
-                    link.OtherRoute = adapter.Name;
-            }
+            link.RouteInterface = bestNic.Name;
+            if ((checkTun && bestNic.Name != "WinkTun") || (!checkTun && best != info.InterfaceIndex))
+                link.OtherRoute = bestNic.Name;
         }
 
         return link;
@@ -325,6 +387,7 @@ public sealed class WindowsGatewayManager : IGatewayManager
 
     public void PrepareBeforeStart(int interfaceIndex, int httpPort)
     {
+        InvalidateLanCache();
         if (!IsAdmin)
             throw new InvalidOperationException("开启 Switch 透明网关需要管理员权限，请点击「以管理员身份重启」");
 
@@ -421,6 +484,7 @@ public sealed class WindowsGatewayManager : IGatewayManager
 
     public void Cleanup()
     {
+        InvalidateLanCache();
         lock (_lock) CleanupLocked();
     }
 
@@ -794,9 +858,34 @@ public sealed class WindowsGatewayManager : IGatewayManager
         finally { NativeMethods.CloseServiceHandle(sc); }
     }
 
-    private static bool HasActiveLeishenConsole()
+    private bool HasActiveLeishenConsole()
+    {
+        var now = DateTimeOffset.UtcNow;
+        List<string> dirs;
+        lock (_leishenLock)
+        {
+            if ((now - _leishenScannedAt) > TimeSpan.FromSeconds(60))
+            {
+                _leishenDirs = ScanLeishenInstallDirs();
+                _leishenScannedAt = now;
+            }
+            dirs = _leishenDirs;
+        }
+
+        var utcNow = DateTime.UtcNow;
+        foreach (var dir in dirs)
+        {
+            if (GatewayHelpers.CheckConsoleMarker(dir, utcNow))
+                return true;
+        }
+        return false;
+    }
+
+    private static List<string> ScanLeishenInstallDirs()
     {
         const string uninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+        var dirs = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
         {
             foreach (var view in new[] { RegistryView.Registry32, RegistryView.Registry64 })
@@ -815,8 +904,8 @@ public sealed class WindowsGatewayManager : IGatewayManager
                             var dir = item?.GetValue("InstallLocation")?.ToString() ?? "";
                             if (!label.Contains("雷神加速器") && !label.Contains("leigod", StringComparison.OrdinalIgnoreCase))
                                 continue;
-                            if (Path.IsPathRooted(dir) && GatewayHelpers.CheckConsoleMarker(dir, DateTime.UtcNow))
-                                return true;
+                            if (Path.IsPathRooted(dir) && seen.Add(dir))
+                                dirs.Add(dir);
                         }
                         catch { }
                     }
@@ -824,7 +913,7 @@ public sealed class WindowsGatewayManager : IGatewayManager
                 catch { }
             }
         }
-        return false;
+        return dirs;
     }
 
     private static bool NoOwnerOrCoreRunning(uint ownerPid)

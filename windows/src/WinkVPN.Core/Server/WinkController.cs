@@ -119,8 +119,9 @@ public sealed class WinkController
 
     public StatusResponse GetStatus()
     {
-        var st = _store.Get();
-        var sanitizedNodes = st.Nodes.Select(n => n.Clone(includeSensitive: false)).ToList();
+        var snap = _store.GetSnapshot();
+        var st = snap.Settings;
+        var sanitizedNodes = snap.SanitizedNodes;
         var running = _runner.IsRunning;
         var stats = _runner.Console;
 

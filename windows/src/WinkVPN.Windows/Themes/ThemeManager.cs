@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -171,10 +172,13 @@ public static class ThemeManager
         catch { return false; }
     }
 
+    private static readonly ConcurrentDictionary<string, Color> ColorCache = new(StringComparer.OrdinalIgnoreCase);
+
     private static void SetBrush(ResourceDictionary res, string name, string hex) =>
         res[name] = Freeze(new SolidColorBrush(ParseColor(hex)));
 
-    public static Color ParseColor(string hex) => (Color)ColorConverter.ConvertFromString(hex);
+    public static Color ParseColor(string hex) =>
+        ColorCache.GetOrAdd(hex, static h => (Color)ColorConverter.ConvertFromString(h));
 
     private static T Freeze<T>(T freezable) where T : Freezable
     {

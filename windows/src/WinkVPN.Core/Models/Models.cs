@@ -517,13 +517,19 @@ public sealed class HealthSnapshot
     [JsonPropertyName("history")]
     public List<HealthPoint> History { get; set; } = [];
 
-    public HealthSnapshot Clone() => new()
+    public HealthSnapshot Clone()
     {
-        Tag = Tag, Source = Source, State = State, HttpMs = HttpMs,
-        RttMs = RttMs, AvgMs = AvgMs, JitterMs = JitterMs, LossRate = LossRate,
-        BadStreak = BadStreak,
-        History = History.Select(p => new HealthPoint { At = p.At, RttMs = p.RttMs, Ok = p.Ok, LossRate = p.LossRate }).ToList(),
-    };
+        var history = new List<HealthPoint>(History.Count);
+        foreach (var p in History)
+            history.Add(new HealthPoint { At = p.At, RttMs = p.RttMs, Ok = p.Ok, LossRate = p.LossRate });
+        return new HealthSnapshot
+        {
+            Tag = Tag, Source = Source, State = State, HttpMs = HttpMs,
+            RttMs = RttMs, AvgMs = AvgMs, JitterMs = JitterMs, LossRate = LossRate,
+            BadStreak = BadStreak,
+            History = history,
+        };
+    }
 }
 
 public sealed class RouteRating

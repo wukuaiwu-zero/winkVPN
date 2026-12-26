@@ -9,7 +9,8 @@ using Point = System.Windows.Point;
 namespace WinkVPN.Windows.Controls;
 
 /// <summary>
-/// Native WPF 60-second console throughput chart rendered directly via DrawingContext.
+/// Native WPF 60-second console throughput chart rendered directly via DrawingContext
+/// with cached frozen theme brushes &amp; pens for zero-overhead live redraws.
 /// </summary>
 public sealed class ThroughputChartControl : FrameworkElement
 {
@@ -23,9 +24,54 @@ public sealed class ThroughputChartControl : FrameworkElement
         set => SetValue(SamplesProperty, value);
     }
 
+    private static readonly Pen GridPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(75, 160, 175, 195))), 0.8) { DashStyle = DashStyles.Dash });
+
+    private ThemeSpec? _cachedSpec;
+    private Pen? _downPen;
+    private Pen? _upPen;
+    private LinearGradientBrush? _downFill;
+
     public ThroughputChartControl()
     {
-        ThemeManager.ThemeChanged += _ => Dispatcher.InvokeAsync(InvalidateVisual);
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e) => ThemeManager.ThemeChanged += OnThemeChanged;
+    private void OnUnloaded(object sender, RoutedEventArgs e) => ThemeManager.ThemeChanged -= OnThemeChanged;
+
+    private void OnThemeChanged(ThemeSpec _)
+    {
+        _cachedSpec = null;
+        Dispatcher.InvokeAsync(InvalidateVisual);
+    }
+
+    private void EnsureThemeCache(ThemeSpec spec)
+    {
+        if (ReferenceEquals(_cachedSpec, spec)) return;
+        _cachedSpec = spec;
+
+        var downColor = ThemeManager.ParseColor(spec.Accent);
+        var upColor = ThemeManager.ParseColor(spec.JoyRight);
+
+        _downFill = Freeze(new LinearGradientBrush(
+            Color.FromArgb(75, downColor.R, downColor.G, downColor.B),
+            Color.FromArgb(0, downColor.R, downColor.G, downColor.B),
+            new Point(0, 0), new Point(0, 1)));
+
+        _downPen = Freeze(new Pen(Freeze(new SolidColorBrush(downColor)), 1.8)
+        {
+            LineJoin = PenLineJoin.Round,
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+        });
+
+        _upPen = Freeze(new Pen(Freeze(new SolidColorBrush(upColor)), 1.2)
+        {
+            LineJoin = PenLineJoin.Round,
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+        });
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -34,27 +80,39 @@ public sealed class ThroughputChartControl : FrameworkElement
         var h = ActualHeight;
         if (w < 10 || h < 10) return;
 
-        var spec = ThemeManager.ActiveSpec;
-        var gridPen = new Pen(new SolidColorBrush(Color.FromArgb(75, 160, 175, 195)), 0.8) { DashStyle = DashStyles.Dash };
-        dc.DrawLine(gridPen, new Point(0, h * 0.2), new Point(w, h * 0.2));
-        dc.DrawLine(gridPen, new Point(0, h * 0.55), new Point(w, h * 0.55));
-        dc.DrawLine(gridPen, new Point(0, h - 1), new Point(w, h - 1));
+        dc.DrawLine(GridPen, new Point(0, h * 0.2), new Point(w, h * 0.2));
+        dc.DrawLine(GridPen, new Point(0, h * 0.55), new Point(w, h * 0.55));
+        dc.DrawLine(GridPen, new Point(0, h - 1), new Point(w, h - 1));
 
         var list = Samples;
         if (list is null || list.Count < 2) return;
 
-        var peak = Math.Max(64 * 1024L, list.Max(s => Math.Max(s.Down, s.Up)));
-        var downColor = ThemeManager.ParseColor(spec.Accent);
-        var upColor = ThemeManager.ParseColor(spec.JoyRight);
+        EnsureThemeCache(ThemeManager.ActiveSpec);
 
-        DrawSeries(dc, list, w, h, peak, s => s.Down, downColor, fillArea: true);
-        DrawSeries(dc, list, w, h, peak, s => s.Up, upColor, fillArea: false);
+        long peak = 64 * 1024L;
+        for (var i = 0; i < list.Count; i++)
+        {
+            var s = list[i];
+            if (s.Down > peak) peak = s.Down;
+            if (s.Up > peak) peak = s.Up;
+        }
+
+        DrawSeries(dc, list, w, h, peak, isDown: true, _downPen!, _downFill);
+        DrawSeries(dc, list, w, h, peak, isDown: false, _upPen!, fillBrush: null);
     }
 
-    private static void DrawSeries(DrawingContext dc, IReadOnlyList<TrafficSample> list, double w, double h, long peak, Func<TrafficSample, long> valueSelector, Color color, bool fillArea)
+    private static void DrawSeries(
+        DrawingContext dc,
+        IReadOnlyList<TrafficSample> list,
+        double w,
+        double h,
+        long peak,
+        bool isDown,
+        Pen pen,
+        LinearGradientBrush? fillBrush)
     {
         var strokeGeo = new StreamGeometry();
-        var areaGeo = fillArea ? new StreamGeometry() : null;
+        var areaGeo = fillBrush is not null ? new StreamGeometry() : null;
 
         using (var sg = strokeGeo.Open())
         {
@@ -64,13 +122,17 @@ public sealed class ThroughputChartControl : FrameworkElement
                 var step = w / Math.Max(1, list.Count - 1);
                 var open = false;
                 double lastX = 0;
+                var invPeak = 1.0 / peak;
+                var plotH = h - 7;
 
                 for (var i = 0; i < list.Count; i++)
                 {
-                    var gap = i > 0 && (list[i].At - list[i - 1].At) > 3500;
+                    var sample = list[i];
+                    var gap = i > 0 && (sample.At - list[i - 1].At) > 3500;
                     var x = i * step;
-                    var ratio = Math.Clamp((double)valueSelector(list[i]) / peak, 0, 1);
-                    var y = h - 3 - ratio * (h - 7);
+                    var val = isDown ? sample.Down : sample.Up;
+                    var ratio = Math.Clamp(val * invPeak, 0, 1);
+                    var y = h - 3 - ratio * plotH;
 
                     if (gap && open)
                     {
@@ -105,25 +167,22 @@ public sealed class ThroughputChartControl : FrameworkElement
         if (areaGeo is not null)
         {
             areaGeo.Freeze();
-            var fill = new LinearGradientBrush(
-                Color.FromArgb(75, color.R, color.G, color.B),
-                Color.FromArgb(0, color.R, color.G, color.B),
-                new Point(0, 0), new Point(0, 1));
-            dc.DrawGeometry(fill, null, areaGeo);
+            dc.DrawGeometry(fillBrush, null, areaGeo);
         }
 
-        var pen = new Pen(new SolidColorBrush(color), fillArea ? 1.8 : 1.2)
-        {
-            LineJoin = PenLineJoin.Round,
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round,
-        };
         dc.DrawGeometry(null, pen, strokeGeo);
+    }
+
+    private static T Freeze<T>(T freezable) where T : Freezable
+    {
+        if (freezable.CanFreeze) freezable.Freeze();
+        return freezable;
     }
 }
 
 /// <summary>
-/// Native WPF 60-point RTT & loss sparkline rendered directly via DrawingContext.
+/// Native WPF 60-point RTT &amp; loss sparkline rendered directly via DrawingContext
+/// with cached frozen theme pens.
 /// </summary>
 public sealed class LinkSparklineControl : FrameworkElement
 {
@@ -137,9 +196,32 @@ public sealed class LinkSparklineControl : FrameworkElement
         set => SetValue(PointsProperty, value);
     }
 
+    private ThemeSpec? _cachedSpec;
+    private Pen? _rttPen;
+    private Pen? _lossPen;
+
     public LinkSparklineControl()
     {
-        ThemeManager.ThemeChanged += _ => Dispatcher.InvokeAsync(InvalidateVisual);
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e) => ThemeManager.ThemeChanged += OnThemeChanged;
+    private void OnUnloaded(object sender, RoutedEventArgs e) => ThemeManager.ThemeChanged -= OnThemeChanged;
+
+    private void OnThemeChanged(ThemeSpec _)
+    {
+        _cachedSpec = null;
+        Dispatcher.InvokeAsync(InvalidateVisual);
+    }
+
+    private void EnsureThemeCache(ThemeSpec spec)
+    {
+        if (ReferenceEquals(_cachedSpec, spec)) return;
+        _cachedSpec = spec;
+
+        _lossPen = Freeze(new Pen(Freeze(new SolidColorBrush(ThemeManager.ParseColor(spec.Danger))), 1.2) { DashStyle = DashStyles.Dot });
+        _rttPen = Freeze(new Pen(Freeze(new SolidColorBrush(ThemeManager.ParseColor(spec.Ok))), 1.8) { LineJoin = PenLineJoin.Round });
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -151,9 +233,15 @@ public sealed class LinkSparklineControl : FrameworkElement
         var pts = Points;
         if (pts is null || pts.Count == 0) return;
 
-        var spec = ThemeManager.ActiveSpec;
-        var peak = Math.Max(50L, pts.Max(p => p.RttMs));
+        EnsureThemeCache(ThemeManager.ActiveSpec);
+
+        long peak = 50L;
+        for (var i = 0; i < pts.Count; i++)
+            if (pts[i].RttMs > peak) peak = pts[i].RttMs;
+
         var step = w / Math.Max(1, pts.Count - 1);
+        var invPeak = 1.0 / peak;
+        var plotH = h - 6;
 
         var rttGeo = new StreamGeometry();
         using (var g = rttGeo.Open())
@@ -163,7 +251,7 @@ public sealed class LinkSparklineControl : FrameworkElement
             {
                 if (!pts[i].Ok) { started = false; continue; }
                 var x = i * step;
-                var y = h - 3 - Math.Clamp((double)pts[i].RttMs / peak, 0, 1) * (h - 6);
+                var y = h - 3 - Math.Clamp(pts[i].RttMs * invPeak, 0, 1) * plotH;
                 if (!started) { g.BeginFigure(new Point(x, y), false, false); started = true; }
                 else g.LineTo(new Point(x, y), true, true);
             }
@@ -176,14 +264,20 @@ public sealed class LinkSparklineControl : FrameworkElement
             for (var i = 0; i < pts.Count; i++)
             {
                 var x = i * step;
-                var y = h - 3 - Math.Clamp(pts[i].LossRate / 100.0, 0, 1) * (h - 6);
+                var y = h - 3 - Math.Clamp(pts[i].LossRate * 0.01, 0, 1) * plotH;
                 if (i == 0) g.BeginFigure(new Point(x, y), false, false);
                 else g.LineTo(new Point(x, y), true, true);
             }
         }
         lossGeo.Freeze();
 
-        dc.DrawGeometry(null, new Pen(new SolidColorBrush(ThemeManager.ParseColor(spec.Danger)), 1.2) { DashStyle = DashStyles.Dot }, lossGeo);
-        dc.DrawGeometry(null, new Pen(new SolidColorBrush(ThemeManager.ParseColor(spec.Ok)), 1.8) { LineJoin = PenLineJoin.Round }, rttGeo);
+        dc.DrawGeometry(null, _lossPen, lossGeo);
+        dc.DrawGeometry(null, _rttPen, rttGeo);
+    }
+
+    private static T Freeze<T>(T freezable) where T : Freezable
+    {
+        if (freezable.CanFreeze) freezable.Freeze();
+        return freezable;
     }
 }

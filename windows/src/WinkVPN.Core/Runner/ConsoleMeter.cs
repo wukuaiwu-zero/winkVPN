@@ -133,7 +133,14 @@ public static class ConsoleMeter
             }
 
             var cutoff = now.AddMinutes(-1).ToUnixTimeMilliseconds();
-            stats.History = previous.History.Where(s => s.At > cutoff).ToList();
+            var prevHistory = previous.History;
+            var keepStart = 0;
+            while (keepStart < prevHistory.Count && prevHistory[keepStart].At <= cutoff)
+                keepStart++;
+            var keepCount = prevHistory.Count - keepStart;
+            stats.History = new List<TrafficSample>(keepCount + 1);
+            for (var i = keepStart; i < prevHistory.Count; i++)
+                stats.History.Add(prevHistory[i]);
         }
 
         if (stats.Udp > 0)

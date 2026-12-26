@@ -4,11 +4,14 @@ using WinkVPN.Core.Models;
 
 namespace WinkVPN.Core.Storage;
 
+public readonly record struct SettingsSnapshot(Settings Settings, List<ProxyNode> SanitizedNodes);
+
 public sealed class SettingsStore
 {
     private readonly object _lock = new();
     private readonly string _filePath;
     private Settings _settings;
+    private List<ProxyNode> _sanitizedNodes;
 
     public string DataDir { get; }
 
@@ -18,7 +21,9 @@ public sealed class SettingsStore
         Directory.CreateDirectory(DataDir);
         _filePath = Path.Combine(DataDir, "settings.json");
         _settings = DefaultSettings();
+        _sanitizedNodes = [];
         LoadIfExists();
+        _sanitizedNodes = BuildSanitizedNodes(_settings.Nodes);
     }
 
     public static string DefaultDataDir()
@@ -65,6 +70,26 @@ public sealed class SettingsStore
         s.Nodes ??= [];
     }
 
+    private static List<ProxyNode> BuildSanitizedNodes(List<ProxyNode> nodes)
+    {
+        if (nodes.Count == 0) return [];
+        var list = new List<ProxyNode>(nodes.Count);
+        foreach (var n in nodes) list.Add(n.Clone(includeSensitive: false));
+        return list;
+    }
+
+    /// <summary>
+    /// Zero-copy read-only snapshot for hot status reads (avoids deep-cloning every node's JsonObject outbound).
+    /// Callers MUST NOT mutate the returned Settings or SanitizedNodes instances.
+    /// </summary>
+    public SettingsSnapshot GetSnapshot()
+    {
+        lock (_lock)
+        {
+            return new SettingsSnapshot(_settings, _sanitizedNodes);
+        }
+    }
+
     public Settings Get()
     {
         lock (_lock)
@@ -85,6 +110,7 @@ public sealed class SettingsStore
             File.WriteAllText(tmp, json);
             File.Move(tmp, _filePath, overwrite: true);
             _settings = next;
+            _sanitizedNodes = BuildSanitizedNodes(next.Nodes);
         }
     }
 
