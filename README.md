@@ -1,4 +1,4 @@
-# WinkVPN 3.2.8 · Switch 加速
+# WinkVPN 3.2.9 · Switch 加速
 
 用自己的 Clash 或 sing-box 订阅给 Nintendo Switch / Switch 2 加速。Windows 电脑作为网关，手机浏览器或 Android App 可以遥控电脑。Android App 还支持 WOL 唤醒与独立 HTTP 代理。
 
@@ -136,6 +136,6 @@ dotnet build windows/WinkVPN.sln -c Release
 
 ```powershell
 dotnet publish windows/src/WinkVPN.Windows/WinkVPN.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .build-cache/publish-win-x64
-Copy-Item .build-cache/publish-win-x64/WinkVPN.exe dist/WinkVPN-v3.2.8.exe
+Copy-Item .build-cache/publish-win-x64/WinkVPN.exe dist/WinkVPN-v3.2.9.exe
 ./windows/scripts/test-packaged.ps1
 ```

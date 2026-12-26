@@ -102,20 +102,16 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         }
     }
 
-    // Cached theme colors (re-parsed ONLY on theme change — zero Color.parseColor in onDraw!)
+    // Cached theme colors (re-parsed ONLY when Dark/Light mode changes — zero Color.parseColor in onDraw!)
     private var cachedTheme: AppTheme? = null
+    private var isDarkMode = true
     private var cRingA = 0
     private var cRingB = 0
-    private var cGold = 0
     private var cActive = 0
-    private var cTrack = 0
-    private var cCoreFill = 0
-    private var cCabinBorder = 0
-    private var cCabinText = 0
-    private var cCabinMuted = 0
     private var cWarn = 0
     private var cBad = 0
-    private var isLightCabin = false
+    private var cText = 0
+    private var cMuted = 0
 
     // Geometry & pre-computed starfield / dust buffers
     private val arcRect = RectF()
@@ -135,10 +131,6 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
     private val dustBuf = FloatArray(DUST_COUNT * 2)
 
     // Reusable Paints
-    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 1.15f * density
-    }
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -148,12 +140,6 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         strokeCap = Paint.Cap.ROUND
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-    private val domePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
     private val specularPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -172,11 +158,19 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
     }
 
-    // Reusable unit-radius radial aura scaled in canvas space
-    private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    // Reusable unit-radius radial auras scaled in canvas space (Dark & Light Liquid Glass)
+    private val darkAuraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = RadialGradient(
             0f, 0f, 1f,
             intArrayOf(0xFF8EEFFF.toInt(), 0x995D8BFF.toInt(), 0x446F53F9, 0x006F53F9),
+            null,
+            Shader.TileMode.CLAMP
+        )
+    }
+    private val lightAuraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(
+            0f, 0f, 1f,
+            intArrayOf(0xAA38BDF8.toInt(), 0x666366F1, 0x268B5CF6, 0x008B5CF6),
             null,
             Shader.TileMode.CLAMP
         )
@@ -195,20 +189,14 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
     private var iceTrailShader: SweepGradient? = null
     private var violetTrailShader: SweepGradient? = null
     private var cometTrailShader: SweepGradient? = null
-    private var classicRingAShader: SweepGradient? = null
-    private var classicRingBShader: SweepGradient? = null
-    private var classicActiveShader: SweepGradient? = null
     private var scanArcShader: SweepGradient? = null
 
-    // Cached dome gradients for non-AGSL core polish
-    private var cachedDomeRadius = 0f
-    private var cachedDomeColor = 0
-    private var cachedDomeCx = 0f
-    private var cachedDomeCy = 0f
-    private var domeGrad: RadialGradient? = null
+    // Cached fallback specular gradient for API 26–32
+    private var cachedFallbackR = 0f
+    private var cachedFallbackCy = 0f
     private var topSpecularGrad: LinearGradient? = null
 
-    // AGSL Liquid Glass optical sphere shader (API 33+, runs natively on OnePlus 15T!)
+    // AGSL Liquid Glass optical sphere shader (API 33+, Dark & Light crystal lens modes)
     private var glassOrbShader: Any? = null
     private val glassOrbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private var agslChecked = false
@@ -312,9 +300,7 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         return super.onTouchEvent(event)
     }
 
-    override fun performClick(): Boolean {
-        return super.performClick()
-    }
+    override fun performClick(): Boolean = super.performClick()
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
@@ -348,20 +334,15 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         val theme = ThemeStore.currentTheme
         if (cachedTheme == theme) return
         cachedTheme = theme
+        isDarkMode = theme.isDark
         cRingA = Color.parseColor(P.ORB_RING_A)
         cRingB = Color.parseColor(P.ORB_RING_B)
-        cGold = Color.parseColor(P.ORB_GOLD)
         cActive = Color.parseColor(P.ORB_ACTIVE)
-        cTrack = Color.parseColor(P.ORB_TRACK)
-        cCoreFill = Color.parseColor(P.ORB_CORE_FILL)
-        cCabinBorder = Color.parseColor(P.CABIN_BORDER)
-        cCabinText = Color.parseColor(P.CABIN_TEXT)
-        cCabinMuted = Color.parseColor(P.CABIN_MUTED)
         cWarn = Color.parseColor(P.NAT_WARN)
         cBad = Color.parseColor(P.NAT_BAD)
-        isLightCabin = !P.IS_CABIN_DARK
+        cText = Color.parseColor(P.CABIN_TEXT)
+        cMuted = Color.parseColor(P.CABIN_MUTED)
         cachedTrailKey = 0L
-        cachedDomeColor = 0
     }
 
     private fun ensureStars(w: Int, h: Int) {
@@ -382,17 +363,17 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         val key = (cx.toInt().toLong() shl 48) xor
             (cy.toInt().toLong() shl 32) xor
             (iceColor.toLong() and 0xFFFFL) xor
-            ((activeColor.toLong() and 0xFFFFL) shl 16)
+            ((activeColor.toLong() and 0xFFFFL) shl 16) xor
+            (if (isDarkMode) 1L else 0L)
         if (cachedTrailKey == key) return
         cachedTrailKey = key
 
-        iceTrailShader = makeTrailSweep(cx, cy, iceColor, Color.WHITE, 0.26f)
-        violetTrailShader = makeTrailSweep(cx, cy, violetColor, ColorUtils.blendARGB(violetColor, Color.WHITE, 0.72f), 0.28f)
-        cometTrailShader = makeTrailSweep(cx, cy, violetColor, Color.WHITE, 0.34f)
-        classicRingAShader = makeTrailSweep(cx, cy, cRingA, ColorUtils.blendARGB(cRingA, Color.WHITE, 0.45f), 0.32f)
-        classicRingBShader = makeTrailSweep(cx, cy, cRingB, ColorUtils.blendARGB(cRingB, Color.WHITE, 0.45f), 0.30f)
-        classicActiveShader = makeTrailSweep(cx, cy, activeColor, Color.WHITE, 0.36f)
-        scanArcShader = makeTrailSweep(cx, cy, activeColor, Color.WHITE, 0.28f)
+        val iceHead = if (isDarkMode) Color.WHITE else ColorUtils.blendARGB(iceColor, Color.WHITE, 0.35f)
+        val violetHead = if (isDarkMode) ColorUtils.blendARGB(violetColor, Color.WHITE, 0.72f) else ColorUtils.blendARGB(violetColor, Color.WHITE, 0.30f)
+        iceTrailShader = makeTrailSweep(cx, cy, iceColor, iceHead, 0.26f)
+        violetTrailShader = makeTrailSweep(cx, cy, violetColor, violetHead, 0.28f)
+        cometTrailShader = makeTrailSweep(cx, cy, violetColor, iceHead, 0.34f)
+        scanArcShader = makeTrailSweep(cx, cy, activeColor, iceHead, 0.28f)
     }
 
     private fun makeTrailSweep(cx: Float, cy: Float, baseColor: Int, headColor: Int, arcFrac: Float): SweepGradient {
@@ -402,8 +383,8 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         val colors = intArrayOf(
             Color.TRANSPARENT,
             Color.TRANSPARENT,
-            ColorUtils.setAlphaComponent(baseColor, 48),
-            ColorUtils.setAlphaComponent(baseColor, 205),
+            ColorUtils.setAlphaComponent(baseColor, if (isDarkMode) 48 else 58),
+            ColorUtils.setAlphaComponent(baseColor, if (isDarkMode) 205 else 220),
             headColor,
             Color.TRANSPARENT
         )
@@ -435,222 +416,20 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         val connectT = physics.connectBlend
         val lockT = physics.lockBlend
 
-        // Accent smoothly shifts toward warm amber/coral when链路告警 (DEGRADED)
         val liveAccent = ColorUtils.blendARGB(cActive, cWarn, degradedT)
-
-        if (ThemeStore.currentTheme == AppTheme.GLASS) {
-            val ice = ColorUtils.blendARGB(
-                ColorUtils.blendARGB(cRingA, cActive, activeT),
-                cWarn,
-                degradedT * 0.85f
-            )
-            val violet = ColorUtils.blendARGB(cRingB, cBad, degradedT * 0.55f)
-            ensureStars(w, h)
-            ensureTrailShaders(cx, cy, ice, violet, liveAccent)
-            drawGalaxy(canvas, cx, cy, maxR, ice, violet, liveAccent, activeT, connectT, degradedT, lockT)
-            return
-        }
-
-        ensureTrailShaders(cx, cy, cRingA, cRingB, liveAccent)
-        drawClassicOrb(canvas, cx, cy, maxR, liveAccent, activeT, connectT, degradedT, lockT)
-    }
-
-    // -------------------------------------------------------------------------
-    // Classic Themes (Quantum / Silver / Switch OLED / Kirby) — Enhanced Depth
-    // -------------------------------------------------------------------------
-
-    private fun drawClassicOrb(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        maxR: Float,
-        liveAccent: Int,
-        activeT: Float,
-        connectT: Float,
-        degradedT: Float,
-        lockT: Float
-    ) {
-        val isKirby = ThemeStore.currentTheme == AppTheme.KIRBY
-        val phase = physics.phaseRad
-        val spinDeg = Math.toDegrees(phase).toFloat()
-        val pulse = (0.5f + 0.5f * sin(phase * 2.4).toFloat())
-
-        val ringScale = physics.ringScale
-        val coreScale = physics.coreScale
-
-        // Ambient radial aura behind dial (breathes gently with state & throughput)
-        val haloColor = ColorUtils.blendARGB(cRingA, liveAccent, maxOf(activeT, connectT * 0.7f))
-        val haloAlpha = (24f + 34f * activeT + 22f * connectT + 14f * pulse * activeT + 16f * physics.pressValue)
-            .toInt().coerceIn(0, 120)
-        glowPaint.color = ColorUtils.setAlphaComponent(haloColor, haloAlpha)
-        canvas.drawCircle(cx, cy, maxR * (0.94f + 0.04f * pulse * activeT) * ringScale, glowPaint)
-
-        // Concentric guide tracks
-        val rOuter = maxR * 0.91f * ringScale
-        val rMid = maxR * 0.785f * ringScale
-        val rInner = maxR * 0.675f * ringScale
-        val rCore = maxR * 0.61f * coreScale
-
-        trackPaint.color = cTrack
-        canvas.drawCircle(cx, cy, rOuter, trackPaint)
-        canvas.drawCircle(cx, cy, rMid, trackPaint)
-
-        // Expanding energy surge ring on press/state change
-        drawSurgeWave(canvas, cx, cy, rCore, maxR * 0.46f, liveAccent)
-
-        // Outer ring — smooth SweepGradient energy tails (replaces flat static strokes)
-        val outerAngle = spinDeg
-        val midAngle = -spinDeg * 1.42f
-        val innerAngle = spinDeg * 2.05f
-
-        val outerShader = if (activeT > 0.35f) classicActiveShader else classicRingBShader
-        val outerColor = ColorUtils.blendARGB(cRingB, liveAccent, activeT)
-        drawSweepArc(canvas, cx, cy, rOuter, outerAngle, 108f, (if (isLightCabin) 2.6f else 2.2f) * density, outerShader, outerColor)
-        drawSweepArc(canvas, cx, cy, rOuter, outerAngle + 178f, 68f, (if (isLightCabin) 2.2f else 1.8f) * density, outerShader, outerColor)
-        drawNode(canvas, cx, cy, rOuter, outerAngle, 3.1f * density, outerColor)
-        drawNode(canvas, cx, cy, rOuter, outerAngle + 178f, 2.2f * density, cGold)
-
-        // Mid counter-rotating ring
-        drawSweepArc(canvas, cx, cy, rMid, midAngle, 114f, (if (isLightCabin) 2.4f else 2.1f) * density, classicRingAShader, cRingA)
-        drawSweepArc(canvas, cx, cy, rMid, midAngle + 195f, 56f, 1.7f * density, classicRingAShader, cRingA)
-        drawNode(canvas, cx, cy, rMid, midAngle, 2.5f * density, cRingA)
-        drawNode(canvas, cx, cy, rMid, midAngle + 195f, 2.1f * density, liveAccent)
-
-        // Inner accent ring
-        ringPaint.shader = null
-        ringPaint.strokeWidth = (1.35f + 0.5f * activeT) * density
-        ringPaint.color = ColorUtils.setAlphaComponent(liveAccent, (150 + 80 * activeT).toInt().coerceIn(0, 255))
-        arcRect.set(cx - rInner, cy - rInner, cx + rInner, cy + rInner)
-        canvas.drawArc(arcRect, innerAngle, 74f + 26f * physics.throughputBlend, false, ringPaint)
-        drawNode(canvas, cx, cy, rInner, innerAngle + 74f + 26f * physics.throughputBlend, 1.9f * density, cGold)
-
-        // CONNECTING energetic scanning arc
-        if (connectT > 0.02f) {
-            val scanDeg = Math.toDegrees(physics.scanRad).toFloat()
-            drawSweepArc(
-                canvas, cx, cy, rCore + 4.5f * density, scanDeg, 100f,
-                2.6f * density, scanArcShader, liveAccent, (235 * connectT).toInt()
-            )
-        }
-
-        // UDP / route-locked precision ticks around core
-        if (lockT > 0.02f) {
-            drawLockTicks(canvas, cx, cy, rCore + 5.5f * density, liveAccent, lockT)
-        }
-
-        if (isKirby) {
-            fillPaint.color = cGold
-            drawStar(canvas, cx + maxR * 0.78f, cy - maxR * 0.74f, 4.8f * density, 1.7f * density, 4, fillPaint)
-            fillPaint.color = cRingB
-            drawStar(canvas, cx - maxR * 0.80f, cy + maxR * 0.68f, 3.8f * density, 1.4f * density, 4, fillPaint)
-        }
-
-        // Sculpted 3D Dome Center Core (radial depth + curved specular highlight + Fresnel rim)
-        drawSculptedCore(canvas, cx, cy, rCore, cCoreFill, liveAccent, activeT, degradedT, isKirby)
-
-        // Typography (explicitly reset sizes & auto-fit to prevent overflow in every theme)
-        drawCoreTypography(
-            canvas = canvas,
-            cx = cx,
-            cy = cy,
-            coreR = rCore,
-            stateColor = when {
-                degradedT > 0.35f -> cWarn
-                activeT > 0.35f || connectT > 0.35f -> liveAccent
-                else -> cCabinMuted
-            },
-            metricColor = cCabinText,
-            subColor = cCabinMuted,
-            baseStateSp = 9.8f,
-            baseMetricSp = 16.5f,
-            baseSubSp = 9.5f,
-            yStateOff = if (isKirby) -11f else -14f,
-            yMetricOff = if (isKirby) 6.5f else 6f,
-            ySubOff = if (isKirby) 20f else 21.5f
+        val ice = ColorUtils.blendARGB(
+            ColorUtils.blendARGB(cRingA, cActive, activeT),
+            cWarn,
+            degradedT * 0.85f
         )
+        val violet = ColorUtils.blendARGB(cRingB, cBad, degradedT * 0.55f)
+
+        ensureStars(w, h)
+        ensureTrailShaders(cx, cy, ice, violet, liveAccent)
+        drawLiquidGlassOrbital(canvas, cx, cy, maxR, ice, violet, liveAccent, activeT, connectT, degradedT, lockT)
     }
 
-    private fun drawSculptedCore(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        rCore: Float,
-        baseFill: Int,
-        accent: Int,
-        activeT: Float,
-        degradedT: Float,
-        isKirby: Boolean
-    ) {
-        if (abs(cachedDomeRadius - rCore) > 0.5f || abs(cachedDomeCx - cx) > 0.5f ||
-            abs(cachedDomeCy - cy) > 0.5f || cachedDomeColor != baseFill
-        ) {
-            cachedDomeRadius = rCore
-            cachedDomeCx = cx
-            cachedDomeCy = cy
-            cachedDomeColor = baseFill
-            val centerHighlight = if (isLightCabin) {
-                ColorUtils.blendARGB(baseFill, Color.WHITE, 0.35f)
-            } else {
-                ColorUtils.blendARGB(baseFill, Color.WHITE, 0.14f)
-            }
-            val edgeShadow = if (isLightCabin) {
-                ColorUtils.blendARGB(baseFill, 0xFF94A3B8.toInt(), 0.22f)
-            } else {
-                ColorUtils.blendARGB(baseFill, Color.BLACK, 0.38f)
-            }
-            domeGrad = RadialGradient(
-                cx - rCore * 0.24f, cy - rCore * 0.28f, rCore * 1.18f,
-                intArrayOf(centerHighlight, baseFill, edgeShadow),
-                floatArrayOf(0f, 0.62f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            topSpecularGrad = LinearGradient(
-                cx, cy - rCore, cx, cy - rCore * 0.08f,
-                intArrayOf(Color.argb(if (isLightCabin) 140 else 54, 255, 255, 255), Color.TRANSPARENT),
-                null,
-                Shader.TileMode.CLAMP
-            )
-        }
-
-        domePaint.shader = domeGrad
-        canvas.drawCircle(cx, cy, rCore, domePaint)
-
-        // Subtle inner active energy bloom
-        if (activeT > 0.01f || physics.pressValue > 0.01f) {
-            val bloomA = (28f * activeT + 22f * physics.pressValue + 16f * degradedT).toInt().coerceIn(0, 90)
-            glowPaint.color = ColorUtils.setAlphaComponent(accent, bloomA)
-            canvas.drawCircle(cx, cy, rCore * 0.92f, glowPaint)
-        }
-
-        if (isKirby) {
-            fillPaint.color = ColorUtils.setAlphaComponent(cGold, 30)
-            drawStar(canvas, cx, cy, rCore * 0.62f, rCore * 0.27f, 5, fillPaint)
-            fillPaint.color = cGold
-            drawStar(canvas, cx, cy - 23f * density, 4.4f * density, 1.9f * density, 5, fillPaint)
-        }
-
-        // Curved top specular glass dome reflection
-        specularPaint.shader = topSpecularGrad
-        arcRect.set(cx - rCore * 0.78f, cy - rCore * 0.93f, cx + rCore * 0.78f, cy - rCore * 0.10f)
-        canvas.drawOval(arcRect, specularPaint)
-
-        // Crisp rim border (brightens on active & press)
-        ringPaint.shader = null
-        ringPaint.strokeWidth = (1.5f + 0.5f * activeT + 0.4f * physics.pressValue) * density
-        ringPaint.color = when {
-            degradedT > 0.3f -> accent
-            activeT > 0.2f -> ColorUtils.blendARGB(cRingA, accent, activeT)
-            isLightCabin -> cCabinBorder
-            else -> ColorUtils.setAlphaComponent(cRingA, 155)
-        }
-        canvas.drawCircle(cx, cy, rCore, ringPaint)
-    }
-
-    // -------------------------------------------------------------------------
-    // AppTheme.GLASS — Liquid Glass Optical Lens Sphere + Single-Pass Star Orbit
-    // -------------------------------------------------------------------------
-
-    private fun drawGalaxy(
+    private fun drawLiquidGlassOrbital(
         canvas: Canvas,
         x: Float,
         y: Float,
@@ -669,16 +448,19 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         val ringScale = physics.ringScale
         val coreScale = physics.coreScale
 
-        // Ambient cosmic aura (shifts subtly warm when degraded)
+        // Ambient optical aura behind the glass orb (adapts cleanly to Dark / Light glass)
         val auraRadius = r * (1.08f + 0.06f * pulse + 0.08f * activeT + 0.05f * physics.throughputBlend) * ringScale
-        val auraAlpha = (168 + 68 * activeT + 25 * connectT + 20 * physics.pressValue).toInt().coerceIn(0, 255)
+        val baseAuraAlpha = if (isDarkMode) 168f else 118f
+        val auraAlpha = (baseAuraAlpha + 64f * activeT + 24f * connectT + 20f * physics.pressValue).toInt().coerceIn(0, 255)
         glow(canvas, x, y, auraRadius, auraAlpha, degradedT)
 
-        // Cached background stars (zero per-frame coordinate recomputation)
+        // Cached sparkling stars / crystal motes
+        val starBase = if (isDarkMode) 108 else 82
+        val starAmp = if (isDarkMode) 84 else 68
         for (i in 0 until STAR_COUNT) {
             fillPaint.color = if (starUseViolet[i]) violet else ice
-            val twinkle = 108 + (84 * sin(phase * 2.1 + i * 0.73)).toInt()
-            fillPaint.alpha = twinkle.coerceIn(30, 225)
+            val twinkle = starBase + (starAmp * sin(phase * 2.1 + i * 0.73)).toInt()
+            fillPaint.alpha = twinkle.coerceIn(28, if (isDarkMode) 225 else 175)
             if (starIsFourPt[i]) {
                 drawStar(canvas, starX[i], starY[i], density * 2.9f, density * 0.75f, 4, fillPaint)
             } else {
@@ -697,14 +479,15 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         drawGalaxyOrbitHalf(canvas, x, y, wide, flatten, phase, near = false, ice = ice, violet = violet, activeT = activeT)
         canvas.restore()
 
-        // 2. Counter-orbiting comet (SINGLE SweepGradient drawArc instead of 36 segmented arcs!)
+        // 2. Counter-orbiting comet (single-pass SweepGradient locked to exact ellipse aspect ratio)
         canvas.save()
         canvas.rotate(32f + 6.5f * pulse, x, y)
         drawCometSinglePass(canvas, x, y, wide * 0.84f, r * 0.67f * ringScale, 210f - spinDeg * 1.65f, violet)
         canvas.restore()
 
-        // 3. Luminous Liquid Glass Optical Core Sphere (AGSL RuntimeShader on API 33+, layered fallback below)
-        glow(canvas, x, y, core * (1.46f + 0.14f * activeT), (210 + 40 * activeT).toInt().coerceIn(0, 255), degradedT)
+        // 3. Sculpted Liquid Glass Optical Core Sphere (AGSL RuntimeShader on API 33+, layered fallback below)
+        val coreAuraA = if (isDarkMode) (210 + 40 * activeT).toInt() else (125 + 50 * activeT).toInt()
+        glow(canvas, x, y, core * (1.46f + 0.14f * activeT), coreAuraA.coerceIn(0, 255), degradedT)
         drawLiquidGlassSphere(canvas, x, y, core, ice, violet, liveAccent, phase.toFloat(), activeT, connectT, degradedT)
 
         // CONNECTING energetic scan arc hugging the glass lens
@@ -730,15 +513,19 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         // 5. Shockwave burst ring
         drawSurgeWave(canvas, x, y, core * 1.02f, r * 0.56f, ice)
 
-        // 6. Crisp high-contrast inner typography (auto-sized & ellipsized)
+        // 6. Crisp high-contrast inner typography (adapts cleanly for Dark & Light glass core)
         drawCoreTypography(
             canvas = canvas,
             cx = x,
             cy = y,
             coreR = core,
-            stateColor = ColorUtils.blendARGB(ice, Color.WHITE, 0.18f),
-            metricColor = Color.WHITE,
-            subColor = 0xFFDCE5FF.toInt(),
+            stateColor = if (isDarkMode) {
+                ColorUtils.blendARGB(ice, Color.WHITE, 0.18f)
+            } else {
+                ColorUtils.blendARGB(ice, 0xFF0369A1.toInt(), 0.35f)
+            },
+            metricColor = if (isDarkMode) Color.WHITE else cText,
+            subColor = if (isDarkMode) 0xFFDCE5FF.toInt() else cMuted,
             baseStateSp = 10.6f,
             baseMetricSp = 21f,
             baseSubSp = 9.8f,
@@ -772,6 +559,7 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
             shader.setFloatUniform("uDegraded", degradedT)
             shader.setFloatUniform("uPress", physics.pressValue)
             shader.setFloatUniform("uThroughput", physics.throughputBlend)
+            shader.setFloatUniform("uIsDark", if (isDarkMode) 1f else 0f)
             shader.setFloatUniform(
                 "uIce",
                 Color.red(ice) / 255f,
@@ -790,17 +578,17 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         }
 
         // Graceful layered Canvas fallback for API 26–32
-        fillPaint.color = 0xD80A1530.toInt()
+        fillPaint.color = if (isDarkMode) 0xDC0A1530.toInt() else 0xE8F3F8FF.toInt()
+        fillPaint.alpha = 230
         canvas.drawCircle(cx, cy, coreR, fillPaint)
-        glow(canvas, cx, cy, coreR * 0.96f, (55 + 45 * activeT).toInt(), degradedT)
+        glow(canvas, cx, cy, coreR * 0.96f, (if (isDarkMode) 55 else 42) + (40 * activeT).toInt(), degradedT)
 
-        // Upper curved glass meniscus specular reflection
-        if (abs(cachedDomeRadius - coreR) > 0.5f || abs(cachedDomeCy - cy) > 0.5f) {
-            cachedDomeRadius = coreR
-            cachedDomeCy = cy
+        if (abs(cachedFallbackR - coreR) > 0.5f || abs(cachedFallbackCy - cy) > 0.5f) {
+            cachedFallbackR = coreR
+            cachedFallbackCy = cy
             topSpecularGrad = LinearGradient(
                 cx, cy - coreR, cx, cy - coreR * 0.05f,
-                intArrayOf(0x66FFFFFF, 0x00FFFFFF),
+                intArrayOf(if (isDarkMode) 0x66FFFFFF else 0xCCFFFFFF.toInt(), 0x00FFFFFF),
                 null,
                 Shader.TileMode.CLAMP
             )
@@ -809,14 +597,13 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         arcRect.set(cx - coreR * 0.78f, cy - coreR * 0.94f, cx + coreR * 0.78f, cy - coreR * 0.08f)
         canvas.drawOval(arcRect, specularPaint)
 
-        // Soft top-left Fresnel rim arc
         ringPaint.shader = null
         arcRect.set(cx - coreR, cy - coreR, cx + coreR, cy + coreR)
-        ringPaint.color = ColorUtils.setAlphaComponent(liveAccent, 185)
+        ringPaint.color = ColorUtils.setAlphaComponent(liveAccent, if (isDarkMode) 185 else 155)
         ringPaint.strokeWidth = 1.6f * density
         canvas.drawArc(arcRect, 192f, 134f, false, ringPaint)
-        ringPaint.color = ColorUtils.setAlphaComponent(violet, 115)
-        ringPaint.strokeWidth = 1.1f * density
+        ringPaint.color = ColorUtils.setAlphaComponent(violet, if (isDarkMode) 115 else 110)
+        ringPaint.strokeWidth = 1.15f * density
         canvas.drawArc(arcRect, 20f, 120f, false, ringPaint)
     }
 
@@ -839,22 +626,23 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
             val tint = if (band == 1) ice else violet
             arcRect.set(x - rx, y - ry, x + rx, y + ry)
 
-            // 2-layer soft ribbon track (down from 4 stacked layers)
             ringPaint.shader = null
             ringPaint.color = tint
-            ringPaint.alpha = if (near) (82 + (28 * activeT).toInt()) else 44
+            ringPaint.alpha = if (near) {
+                (if (isDarkMode) 82 else 96) + (28 * activeT).toInt()
+            } else {
+                if (isDarkMode) 44 else 52
+            }
             ringPaint.strokeWidth = density * (if (near) 1.6f else 1.1f)
             canvas.drawArc(arcRect, start, 180f, false, ringPaint)
             ringPaint.alpha = if (near) 26 else 14
             ringPaint.strokeWidth = density * (if (near) 4.4f else 2.8f)
             canvas.drawArc(arcRect, start, 180f, false, ringPaint)
 
-            // Continuous orbital stream head (integer multipliers prevent seam discontinuity)
             val head = phase * (3.0 - band * 0.65) + band * 2.15
             val c = cos(head).toFloat()
             val s = sin(head).toFloat()
 
-            // Stardust belt along elliptical orbit
             var count = 0
             val spreadScaleX = radius * 0.13f
             val spreadScaleY = radius * 0.16f
@@ -866,34 +654,31 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
                 dustBuf[count++] = y + depth * ry + sp * spreadScaleY
             }
             ringPaint.strokeWidth = density * (if (near) 1.15f else 0.75f)
-            ringPaint.alpha = if (near) (145 + (35 * activeT).toInt()).coerceAtMost(215) else 86
+            ringPaint.alpha = if (near) ((if (isDarkMode) 145 else 135) + (35 * activeT).toInt()).coerceAtMost(215) else 82
             canvas.drawPoints(dustBuf, 0, count, ringPaint)
 
-            // Smooth tapered luminous trail — 1 single SweepGradient drawArc (was 27 drawArcs!)
             val headDeg = Math.toDegrees(head).toFloat()
             val normHead = ((headDeg % 360f) + 360f) % 360f
             val trailSpan = 72f + 24f * physics.throughputBlend
             val halfStart = if (near) 0f else 180f
             val halfEnd = if (near) 180f else 360f
             val segStart = normHead - trailSpan
-            val segEnd = normHead
-            // Draw clipped intersection(s) with the current half (handles 0°/360° wrap cleanly)
             val shader = if (band == 1) iceTrailShader else violetTrailShader
-            drawEllipticalTrailSegment(canvas, x, y, rx, ry, normHead, segStart, segEnd, halfStart, halfEnd, shader, tint, near)
+            drawEllipticalTrailSegment(canvas, x, y, rx, ry, normHead, segStart, normHead, halfStart, halfEnd, shader, tint, near)
             if (segStart < 0f) {
                 drawEllipticalTrailSegment(canvas, x, y, rx, ry, normHead, segStart + 360f, 360f, halfStart, halfEnd, shader, tint, near)
             }
 
-            // Leading orbital star node
             val depth = sin(head)
             if ((depth >= 0.0) == near) {
                 val px = x + (rx * cos(head)).toFloat()
                 val py = y + (ry * depth).toFloat()
                 val size = density * (1.0f + 0.42f * depth.toFloat())
-                glow(canvas, px, py, size * 15.5f, 240, physics.degradedBlend * 0.4f)
-                fillPaint.color = Color.WHITE
+                glow(canvas, px, py, size * 15.5f, if (isDarkMode) 240 else 175, physics.degradedBlend * 0.4f)
+                fillPaint.color = if (isDarkMode) Color.WHITE else tint
                 fillPaint.alpha = 255
                 canvas.drawCircle(px, py, size * 2.15f, fillPaint)
+                fillPaint.color = Color.WHITE
                 drawStar(canvas, px, py, size * 7.5f, size * 0.95f, 4, fillPaint)
             }
         }
@@ -946,16 +731,14 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         arcRect.set(x - rx, y - ry, x + rx, y + ry)
         ringPaint.shader = null
         ringPaint.color = color
-        ringPaint.alpha = 56
+        ringPaint.alpha = if (isDarkMode) 56 else 64
         ringPaint.strokeWidth = density * 0.95f
         canvas.drawOval(arcRect, ringPaint)
 
-        // Single-pass tapered SweepGradient comet tail (counter-clockwise trailing behind head)
         val sweep = 104f
         val shader = cometTrailShader
         if (shader != null) {
             shaderMatrix.reset()
-            // Mirror sweep gradient for reverse direction comet, then warp to exact ellipse aspect ratio
             shaderMatrix.setScale(1f, -1f, x, y)
             shaderMatrix.postRotate(angleDeg, x, y)
             if (rx > 1f) shaderMatrix.postScale(1f, ry / rx, x, y)
@@ -973,7 +756,7 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         val rad = Math.toRadians(angleDeg.toDouble())
         val px = x + rx * cos(rad).toFloat()
         val py = y + ry * sin(rad).toFloat()
-        glow(canvas, px, py, density * 15f, 245, physics.degradedBlend * 0.35f)
+        glow(canvas, px, py, density * 15f, if (isDarkMode) 245 else 185, physics.degradedBlend * 0.35f)
         fillPaint.color = color
         fillPaint.alpha = 255
         canvas.drawCircle(px, py, density * 3.3f, fillPaint)
@@ -981,10 +764,6 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         canvas.drawCircle(px, py, density * 2.0f, fillPaint)
         drawStar(canvas, px, py, density * 6.8f, density * 0.95f, 4, fillPaint)
     }
-
-    // -------------------------------------------------------------------------
-    // Shared Helpers
-    // -------------------------------------------------------------------------
 
     private fun drawSweepArc(
         canvas: Canvas,
@@ -1017,7 +796,6 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
     private fun drawSurgeWave(canvas: Canvas, cx: Float, cy: Float, startR: Float, travelR: Float, color: Int) {
         val p = physics.surgeProgress
         if (p >= 1f) return
-        // Cubic ease-out expansion
         val eased = 1f - (1f - p) * (1f - p) * (1f - p)
         val sr = startR + travelR * eased
         val alpha = ((1f - eased) * 230f).toInt().coerceIn(0, 255)
@@ -1026,12 +804,11 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         ringPaint.color = ColorUtils.setAlphaComponent(color, alpha)
         canvas.drawCircle(cx, cy, sr, ringPaint)
 
-        // Subtle secondary inner echo ripple
         if (p > 0.14f) {
             val p2 = ((p - 0.14f) / 0.86f).coerceIn(0f, 1f)
             val e2 = 1f - (1f - p2) * (1f - p2)
             ringPaint.strokeWidth = (1.8f - 1.2f * e2) * density
-            ringPaint.color = ColorUtils.setAlphaComponent(Color.WHITE, ((1f - e2) * 110f).toInt().coerceIn(0, 255))
+            ringPaint.color = ColorUtils.setAlphaComponent(if (isDarkMode) Color.WHITE else color, ((1f - e2) * 110f).toInt().coerceIn(0, 255))
             canvas.drawCircle(cx, cy, startR + travelR * 0.72f * e2, ringPaint)
         }
     }
@@ -1101,10 +878,11 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         canvas.save()
         canvas.translate(x, y)
         canvas.scale(radius, radius)
+        val basePaint = if (isDarkMode) darkAuraPaint else lightAuraPaint
         val mainAlpha = (opacity * (1f - warnMix * 0.7f)).toInt().coerceIn(0, 255)
         if (mainAlpha > 0) {
-            auraPaint.alpha = mainAlpha
-            canvas.drawCircle(0f, 0f, 1f, auraPaint)
+            basePaint.alpha = mainAlpha
+            canvas.drawCircle(0f, 0f, 1f, basePaint)
         }
         if (warnMix > 0.02f) {
             warnAuraPaint.alpha = (opacity * warnMix).toInt().coerceIn(0, 255)
@@ -1127,29 +905,13 @@ internal class QuantumOrbitalView(context: Context) : View(context) {
         canvas.drawPath(starPath, paint)
     }
 
-    private fun drawNode(canvas: Canvas, cx: Float, cy: Float, radius: Float, deg: Float, dotR: Float, color: Int) {
-        val rad = Math.toRadians(deg.toDouble())
-        val nx = cx + (cos(rad) * radius).toFloat()
-        val ny = cy + (sin(rad) * radius).toFloat()
-        glowPaint.color = ColorUtils.setAlphaComponent(color, 82)
-        canvas.drawCircle(nx, ny, dotR * 2.15f, glowPaint)
-        fillPaint.color = color
-        fillPaint.alpha = 255
-        canvas.drawCircle(nx, ny, dotR, fillPaint)
-    }
-
     companion object {
         private const val STAR_COUNT = 46
         private const val DUST_COUNT = 220
 
         /**
          * Dedicated Liquid Glass 3D Optical Orb AGSL RuntimeShader (API 33+).
-         *
-         * Synthesizes a tactile crystal-glass lens sphere with:
-         * - Analytic spherical dome normal & Fresnel specular rim
-         * - Chromatic prism edge refraction (ice cyan <-> iris violet)
-         * - Curved upper meniscus specular reflection & subtle moving internal caustic
-         * - Live subsurface core glow responding to active, connecting, degraded, press & throughput
+         * Supports both Dark obsidian-sapphire glass (`uIsDark = 1`) and Light crystal pearl-ice glass (`uIsDark = 0`).
          */
         private const val ORB_GLASS_AGSL = """
 uniform float2 uCenter;
@@ -1161,6 +923,7 @@ uniform float uConnect;
 uniform float uDegraded;
 uniform float uPress;
 uniform float uThroughput;
+uniform float uIsDark;
 uniform float3 uIce;
 uniform float3 uViolet;
 
@@ -1171,8 +934,8 @@ half4 main(float2 px) {
     float aa = max(1.1, 0.85 * uUnit);
     float mask = 1.0 - smoothstep(r - aa, r + aa, d);
 
-    // Subtle soft outer glass halo just outside the sphere boundary
-    float outerHalo = exp(-pow(max(d - r, 0.0) / max(2.8 * uUnit, 1.0), 2.0)) * (0.28 + 0.24 * uActive + 0.16 * uPress);
+    float outerHalo = exp(-pow(max(d - r, 0.0) / max(2.8 * uUnit, 1.0), 2.0))
+                    * mix(0.20 + 0.18 * uActive + 0.14 * uPress, 0.28 + 0.24 * uActive + 0.16 * uPress, uIsDark);
     if (mask <= 0.001) {
         float3 haloCol = mix(uIce, uViolet, 0.35);
         return half4(haloCol * outerHalo, outerHalo);
@@ -1181,49 +944,77 @@ half4 main(float2 px) {
     float2 p = local / r;
     float r2 = dot(p, p);
     float z = sqrt(max(1.0 - r2, 0.0001));
-    float3 n = normalize(float3(p.x, p.y, z));
-
-    // Deep obsidian-sapphire translucent glass interior
-    float3 deepBase = float3(0.038, 0.072, 0.175);
-    float3 midGlass = mix(float3(0.068, 0.145, 0.305), uIce * 0.42, 0.24 + 0.22 * uActive);
     float radial = clamp(length(p), 0.0, 1.0);
-    float3 col = mix(midGlass, deepBase, smoothstep(0.10, 0.96, radial));
 
-    // Rotating internal optical caustic wave inside the glass dome
+    // Base crystal glass interior — obsidian-sapphire in Dark, luminous pearl-ice in Light
+    float3 darkInner = mix(float3(0.068, 0.145, 0.305), uIce * 0.42, 0.24 + 0.22 * uActive);
+    float3 darkOuter = float3(0.038, 0.072, 0.175);
+    float3 darkBase = mix(darkInner, darkOuter, smoothstep(0.10, 0.96, radial));
+
+    float3 lightInner = float3(0.965, 0.985, 1.0);
+    float3 lightOuter = mix(float3(0.84, 0.92, 0.995), mix(uIce, uViolet, 0.45), 0.18 + 0.14 * uActive);
+    float3 lightBase = mix(lightInner, lightOuter, smoothstep(0.12, 0.96, radial));
+
+    float3 col = mix(lightBase, darkBase, uIsDark);
+
+    // Rotating internal optical caustic sweep
     float2 lightDir = float2(cos(uPhase * 0.55 - 1.15), sin(uPhase * 0.55 - 1.15));
     float causticBand = exp(-pow((dot(p, lightDir) - 0.18) * 3.0, 2.0)) * (1.0 - radial * 0.55);
-    col += mix(uIce, uViolet, 0.42) * causticBand * (0.14 + 0.18 * uActive + 0.14 * uConnect + 0.10 * uThroughput);
+    float3 causticCol = mix(uIce, uViolet, 0.42);
+    if (uIsDark > 0.5) {
+        col += causticCol * causticBand * (0.14 + 0.18 * uActive + 0.14 * uConnect + 0.10 * uThroughput);
+    } else {
+        col = mix(col, mix(causticCol, float3(1.0), 0.55), causticBand * (0.16 + 0.14 * uActive + 0.12 * uConnect));
+    }
 
     // Subsurface core radiance blooming on active / press / connecting
-    float coreBloom = exp(-r2 * 2.6) * (0.12 + 0.26 * uActive + 0.22 * uConnect + 0.20 * uPress + 0.12 * uThroughput);
-    col += mix(uIce, float3(1.0, 0.78, 0.34), uDegraded * 0.75) * coreBloom;
+    float coreBloom = exp(-r2 * 2.6) * (0.12 + 0.24 * uActive + 0.20 * uConnect + 0.18 * uPress + 0.10 * uThroughput);
+    float3 bloomTint = mix(uIce, float3(1.0, 0.78, 0.34), uDegraded * 0.75);
+    if (uIsDark > 0.5) {
+        col += bloomTint * coreBloom;
+    } else {
+        col = mix(col, mix(bloomTint, float3(1.0), 0.74), coreBloom * 0.65);
+    }
 
     // Chromatic Fresnel edge refraction (prismatic glass bevel)
-    float fresnel = pow(clamp(1.0 - z, 0.0, 1.0), 2.55);
+    float fresnel = pow(clamp(1.0 - z, 0.0, 1.0), 2.45);
     float edgeSplit = clamp(0.5 + 0.5 * dot(normalize(p + float2(0.0001, 0.0)), float2(-0.62, -0.78)), 0.0, 1.0);
     float3 prismCol = mix(uViolet, uIce, edgeSplit);
-    prismCol = mix(prismCol, float3(1.0, 0.80, 0.38), uDegraded * 0.65);
-    col += prismCol * fresnel * (0.58 + 0.42 * uActive + 0.26 * uPress);
+    prismCol = mix(prismCol, float3(1.0, 0.76, 0.30), uDegraded * 0.65);
+    if (uIsDark > 0.5) {
+        col += prismCol * fresnel * (0.58 + 0.42 * uActive + 0.26 * uPress);
+    } else {
+        col = mix(col, prismCol, fresnel * (0.42 + 0.24 * uActive + 0.18 * uPress));
+    }
 
     // Crisp 1.2dp glass rim hairline highlight (brightest along upper-left specular arc)
     float rimPx = abs(d - (r - 0.9 * uUnit));
     float rimLine = 1.0 - smoothstep(0.0, 1.45 * uUnit, rimPx);
     float topArc = smoothstep(-0.35, 0.92, -p.y * 0.82 - p.x * 0.42);
     float botArc = smoothstep(0.10, 0.95, p.y * 0.78 + p.x * 0.35);
-    col += mix(prismCol, float3(1.0), 0.55) * rimLine * (0.28 + 0.68 * topArc + 0.25 * botArc);
+    if (uIsDark > 0.5) {
+        col += mix(prismCol, float3(1.0), 0.55) * rimLine * (0.28 + 0.68 * topArc + 0.25 * botArc);
+    } else {
+        col = mix(col, float3(1.0), rimLine * (0.45 + 0.50 * topArc));
+        col = mix(col, prismCol, rimLine * 0.45 * botArc);
+    }
 
     // Apple Liquid Glass curved top meniscus glossy dome reflection
     float2 specP = float2(p.x / 0.76, (p.y + 0.50) / 0.34);
     float specOval = 1.0 - smoothstep(0.45, 1.05, length(specP));
     float specFade = smoothstep(-0.12, -0.82, p.y);
-    col += float3(0.92, 0.97, 1.0) * specOval * specFade * (0.22 + 0.08 * uPress);
+    col += float3(0.94, 0.98, 1.0) * specOval * specFade * mix(0.36 + 0.10 * uPress, 0.22 + 0.08 * uPress, uIsDark);
 
-    // Bottom warm-violet internal bounce caustic
+    // Bottom internal bounce caustic
     float botBounce = smoothstep(0.25, 0.92, p.y) * smoothstep(0.55, 0.98, radial);
-    col += mix(uViolet, uIce, 0.35) * botBounce * (0.24 + 0.16 * uActive);
+    if (uIsDark > 0.5) {
+        col += mix(uViolet, uIce, 0.35) * botBounce * (0.24 + 0.16 * uActive);
+    } else {
+        col = mix(col, mix(uViolet, uIce, 0.40), botBounce * (0.22 + 0.14 * uActive));
+    }
 
     col = clamp(col, float3(0.0), float3(1.0));
-    float sphereA = clamp(0.90 + 0.08 * fresnel + 0.02 * uActive, 0.0, 1.0);
+    float sphereA = clamp(mix(0.86, 0.90, uIsDark) + 0.08 * fresnel + 0.02 * uActive, 0.0, 1.0);
     float haloA = outerHalo * (1.0 - mask);
     float finalA = clamp(mask * sphereA + haloA, 0.0, 1.0);
     float3 premulRgb = col * (mask * sphereA) + mix(uIce, uViolet, 0.35) * haloA;

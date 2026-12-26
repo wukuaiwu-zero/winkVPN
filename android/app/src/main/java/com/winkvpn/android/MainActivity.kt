@@ -1,23 +1,24 @@
 package com.winkvpn.android
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
-
 import dev.liquidglass.components.GlassTabs
 import dev.liquidglass.core.GlassBackdropLayout
 import dev.liquidglass.core.GlassConfig
+import dev.liquidglass.core.GlassIconType
+import dev.liquidglass.core.GlassIcons
 import dev.liquidglass.demo.BackdropCanvasView
 import dev.liquidglass.demo.DemoBackdropStyle
 
@@ -29,9 +30,7 @@ class MainActivity : AppCompatActivity() {
     private var activeTab = TAB_PROXY
 
     private lateinit var rootLayout: LinearLayout
-    private var glassTabs: GlassTabs? = null
-    private lateinit var tabProxyBtn: Button
-    private lateinit var tabRemoteBtn: Button
+    private lateinit var glassTabs: GlassTabs
     private lateinit var proxyScroll: ScrollView
     private lateinit var remoteScroll: ScrollView
     private lateinit var proxyTab: ProxyTabController
@@ -44,14 +43,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         ThemeStore.init(prefs)
-        setTheme(
-            when (ThemeStore.currentTheme) {
-                AppTheme.GLASS, AppTheme.QUANTUM -> R.style.Theme_WinkVPN
-                AppTheme.SILVER -> R.style.Theme_WinkVPN_Silver
-                AppTheme.SWITCH -> R.style.Theme_WinkVPN_Switch
-                AppTheme.KIRBY -> R.style.Theme_WinkVPN_Kirby
-            }
-        )
+        setTheme(if (ThemeStore.currentTheme.isDark) R.style.Theme_WinkVPN else R.style.Theme_WinkVPN_Light)
         super.onCreate(savedInstanceState)
 
         window.statusBarColor = Color.parseColor(P.BG)
@@ -61,11 +53,9 @@ class MainActivity : AppCompatActivity() {
             isAppearanceLightNavigationBars = !P.IS_DARK
         }
 
-        val glass = ThemeStore.currentTheme == AppTheme.GLASS
         GlassConfig.isDark = P.IS_DARK
         rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            if (!glass) setBackgroundColor(Color.parseColor(P.BG))
             setPadding(dp(16), dp(14), dp(16), 0)
         }
 
@@ -73,7 +63,7 @@ class MainActivity : AppCompatActivity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), 0, dp(2), dp(14))
+            setPadding(dp(2), 0, dp(2), dp(10))
         }
         val logoWrap = FrameLayout(this).apply {
             background = roundedSurface(P.SURFACE, P.BORDER, 12f, 1)
@@ -89,6 +79,30 @@ class MainActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor(P.TEXT))
         }
+        val themeToggle = FrameLayout(this).apply {
+            contentDescription = if (P.IS_DARK) "切换到浅色玻璃" else "切换到深色玻璃"
+            background = rippleSurface(P.WELL, P.BORDER, P.RIPPLE, 999f)
+            addView(
+                object : View(this@MainActivity) {
+                    override fun onDraw(canvas: Canvas) {
+                        GlassIcons.draw(
+                            canvas,
+                            if (P.IS_DARK) GlassIconType.SUN else GlassIconType.MOON,
+                            width / 2f,
+                            height / 2f,
+                            width.toFloat(),
+                            Color.parseColor(P.CYAN_INK),
+                            dp(2).toFloat()
+                        )
+                    }
+                },
+                FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+            )
+            setOnClickListener {
+                it.hapticTap()
+                applyTheme(ThemeStore.currentTheme.toggled())
+            }
+        }
         val more = TextView(this).apply {
             text = "•••"
             textSize = 18f
@@ -100,39 +114,24 @@ class MainActivity : AppCompatActivity() {
         }
         header.addView(logoWrap, LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(10) })
         header.addView(brandTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(themeToggle, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(8) })
         header.addView(more, LinearLayout.LayoutParams(dp(48), dp(40)))
         rootLayout.addView(header)
 
-        // 2-Tab Segmented Switcher (Proxy first, remembered across launches)
-        if (glass) {
-            val tabs = GlassTabs(this).apply {
-                options = listOf("手机代理", "遥控电脑")
-                onSelectionChanged = { index, _ ->
-                    val target = if (index == 0) TAB_PROXY else TAB_REMOTE
-                    if (activeTab != target) switchTab(target)
-                }
+        // Liquid Glass 2-Tab Segmented Switcher (62dp intrinsic height preserves +35% travel lens)
+        glassTabs = GlassTabs(this).apply {
+            options = listOf("手机代理", "遥控电脑")
+            onSelectionChanged = { index, _ ->
+                val target = if (index == 0) TAB_PROXY else TAB_REMOTE
+                if (activeTab != target) switchTab(target)
             }
-            glassTabs = tabs
-            rootLayout.addView(tabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8)
-            })
-        } else {
-            val tabBar = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(4), dp(4), dp(4), dp(4))
-                background = roundedSurface(P.TRACK, null, 999f, 0)
-            }
-            tabProxyBtn = makeTabButton("手机代理") { switchTab(TAB_PROXY) }
-            tabRemoteBtn = makeTabButton("遥控电脑") { switchTab(TAB_REMOTE) }
-            tabBar.addView(tabProxyBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(3) })
-            tabBar.addView(tabRemoteBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            rootLayout.addView(
-                tabBar,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(14)
-                }
-            )
         }
+        rootLayout.addView(
+            glassTabs,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        )
 
         proxyTab = ProxyTabController(this, prefs)
         remoteTab = RemoteTabController(this, prefs, rootLayout)
@@ -141,14 +140,10 @@ class MainActivity : AppCompatActivity() {
         rootLayout.addView(proxyScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         rootLayout.addView(remoteScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        if (glass) {
-            setContentView(GlassBackdropLayout(this).apply {
-                addView(BackdropCanvasView(context).apply { style = DemoBackdropStyle.AURORA })
-                addView(rootLayout)
-            })
-        } else {
-            setContentView(rootLayout)
-        }
+        setContentView(GlassBackdropLayout(this).apply {
+            addView(BackdropCanvasView(context).apply { style = DemoBackdropStyle.AURORA })
+            addView(rootLayout)
+        })
         proxyTab.loadSavedPrefs()
         remoteTab.loadSavedPrefs()
 
@@ -159,12 +154,16 @@ class MainActivity : AppCompatActivity() {
         remoteTab.updateHeader()
     }
 
+    private fun applyTheme(theme: AppTheme) {
+        if (theme != ThemeStore.currentTheme) {
+            ThemeStore.select(prefs, theme)
+            recreate()
+        }
+    }
+
     private fun showMenu(anchor: View) {
         showWinkMenu(anchor, if (activeTab == TAB_PROXY) proxyTab else null) { theme ->
-            if (theme != ThemeStore.currentTheme) {
-                ThemeStore.select(prefs, theme)
-                recreate()
-            }
+            applyTheme(theme)
         }
     }
 
@@ -193,13 +192,7 @@ class MainActivity : AppCompatActivity() {
         val isProxy = tab == TAB_PROXY
         proxyScroll.visibility = if (isProxy) View.VISIBLE else View.GONE
         remoteScroll.visibility = if (isProxy) View.GONE else View.VISIBLE
-        val tabs = glassTabs
-        if (tabs != null) {
-            tabs.selectedIndex = if (isProxy) 0 else 1
-        } else {
-            styleTabButton(tabProxyBtn, isProxy)
-            styleTabButton(tabRemoteBtn, !isProxy)
-        }
+        glassTabs.selectedIndex = if (isProxy) 0 else 1
 
         if (isProxy) {
             remoteTab.stopPolling()

@@ -22,8 +22,6 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
 import java.net.Inet4Address
-import kotlin.math.cos
-import kotlin.math.sin
 
 internal object P {
     val IS_DARK: Boolean get() = ThemeStore.palette.isDark
@@ -91,157 +89,53 @@ internal object P {
 internal class WinkLogoView(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
-    private val winkRect = RectF()
     private val starPath = Path()
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val s = minOf(width, height) / 32f
+        val dark = P.IS_DARK
         canvas.save()
         canvas.scale(s, s)
 
-        when (ThemeStore.currentTheme) {
-            AppTheme.GLASS -> {
-                // Liquid Glass Orbital W emblem matching app launcher icon
-                paint.style = Paint.Style.FILL
-                paint.color = Color.parseColor("#2B7CE8FF")
-                canvas.drawCircle(16f, 16f, 10.6f, paint)
+        // Liquid Glass Orbital W emblem (adapts crisply to Dark & Light glass modes)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.parseColor(if (dark) "#2B7CE8FF" else "#260284C7")
+        canvas.drawCircle(16f, 16f, 10.6f, paint)
 
-                paint.style = Paint.Style.STROKE
-                paint.strokeCap = Paint.Cap.ROUND
-                paint.strokeJoin = Paint.Join.ROUND
-                paint.strokeWidth = 1.45f
-                paint.color = Color.parseColor("#88EFFF")
-                canvas.drawCircle(16f, 16f, 10.6f, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeJoin = Paint.Join.ROUND
+        paint.strokeWidth = 1.45f
+        paint.color = Color.parseColor(if (dark) "#88EFFF" else "#0284C7")
+        canvas.drawCircle(16f, 16f, 10.6f, paint)
 
-                // Tilted glass orbital ring
-                canvas.save()
-                canvas.rotate(-22f, 16f, 16f)
-                rect.set(2.2f, 10.8f, 29.8f, 21.2f)
-                paint.strokeWidth = 1.75f
-                paint.color = Color.parseColor("#A78BFA")
-                canvas.drawArc(rect, -25f, 185f, false, paint)
-                paint.color = Color.parseColor("#6CEBFF")
-                canvas.drawArc(rect, 155f, 95f, false, paint)
-                canvas.restore()
+        // Tilted glass orbital ring
+        canvas.save()
+        canvas.rotate(-22f, 16f, 16f)
+        rect.set(2.2f, 10.8f, 29.8f, 21.2f)
+        paint.strokeWidth = 1.75f
+        paint.color = Color.parseColor(if (dark) "#A78BFA" else "#7C3AED")
+        canvas.drawArc(rect, -25f, 185f, false, paint)
+        paint.color = Color.parseColor(if (dark) "#6CEBFF" else "#0EA5E9")
+        canvas.drawArc(rect, 155f, 95f, false, paint)
+        canvas.restore()
 
-                // Crisp frosted white "W" + ice-cyan spark dot
-                starPath.reset()
-                starPath.moveTo(10.2f, 12.6f)
-                starPath.lineTo(13.0f, 20.0f)
-                starPath.lineTo(16.0f, 14.3f)
-                starPath.lineTo(19.0f, 20.0f)
-                starPath.lineTo(21.8f, 12.6f)
-                paint.strokeWidth = 2.35f
-                paint.color = Color.WHITE
-                canvas.drawPath(starPath, paint)
+        // Crisp "W" + spark dot
+        starPath.reset()
+        starPath.moveTo(10.2f, 12.6f)
+        starPath.lineTo(13.0f, 20.0f)
+        starPath.lineTo(16.0f, 14.3f)
+        starPath.lineTo(19.0f, 20.0f)
+        starPath.lineTo(21.8f, 12.6f)
+        paint.strokeWidth = 2.35f
+        paint.color = if (dark) Color.WHITE else Color.parseColor("#0F172A")
+        canvas.drawPath(starPath, paint)
 
-                paint.style = Paint.Style.FILL
-                paint.color = Color.parseColor("#7CF0FF")
-                canvas.drawCircle(23.2f, 11.2f, 1.55f, paint)
-            }
-            AppTheme.QUANTUM -> {
-                // Quantum Orbital emblem
-                paint.style = Paint.Style.STROKE
-                paint.strokeCap = Paint.Cap.ROUND
-                paint.strokeWidth = 2.0f
-                paint.color = Color.parseColor("#6366F1")
-                rect.set(4.5f, 4.5f, 27.5f, 27.5f)
-                canvas.drawArc(rect, 20f, 210f, false, paint)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.parseColor(if (dark) "#7CF0FF" else "#0284C7")
+        canvas.drawCircle(23.2f, 11.2f, 1.55f, paint)
 
-                paint.strokeWidth = 1.9f
-                paint.color = Color.parseColor("#00D2FF")
-                canvas.drawCircle(16f, 16f, 7.5f, paint)
-
-                paint.style = Paint.Style.FILL
-                paint.color = Color.parseColor("#00D2FF")
-                canvas.drawCircle(16f, 16f, 3.2f, paint)
-                paint.color = Color.parseColor("#F59E0B")
-                canvas.drawCircle(24.5f, 9.5f, 2.0f, paint)
-            }
-            AppTheme.SILVER -> {
-                // Light Silver Cobalt Fluid Ring emblem
-                paint.style = Paint.Style.STROKE
-                paint.strokeCap = Paint.Cap.ROUND
-                paint.strokeWidth = 2.0f
-                paint.color = Color.parseColor("#DCE3EE")
-                canvas.drawCircle(16f, 16f, 11.5f, paint)
-
-                rect.set(4.5f, 4.5f, 27.5f, 27.5f)
-                paint.strokeWidth = 2.6f
-                paint.color = Color.parseColor("#0066FF")
-                canvas.drawArc(rect, -90f, 95f, false, paint)
-                paint.strokeWidth = 2.3f
-                paint.color = Color.parseColor("#00B4D8")
-                canvas.drawArc(rect, 10f, 110f, false, paint)
-
-                paint.strokeWidth = 1.5f
-                paint.color = Color.parseColor("#590066FF")
-                canvas.drawCircle(16f, 16f, 6.8f, paint)
-
-                paint.style = Paint.Style.FILL
-                paint.color = Color.parseColor("#0066FF")
-                canvas.drawCircle(16f, 16f, 3.4f, paint)
-            }
-            AppTheme.SWITCH -> {
-                // Classic Switch Joy-Con Wink emblem
-                paint.style = Paint.Style.FILL
-                paint.color = Color.parseColor("#00C3E3")
-                rect.set(4f, 4.5f, 14.5f, 27.5f)
-                canvas.drawRoundRect(rect, 5.2f, 5.2f, paint)
-                paint.color = Color.WHITE
-                canvas.drawCircle(9.25f, 12f, 2.15f, paint)
-                canvas.drawCircle(9.25f, 19f, 1.25f, paint)
-
-                paint.color = Color.parseColor("#FF4554")
-                rect.set(17.5f, 4.5f, 28f, 27.5f)
-                canvas.drawRoundRect(rect, 5.2f, 5.2f, paint)
-
-                paint.color = Color.WHITE
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 2.1f
-                paint.strokeCap = Paint.Cap.ROUND
-                winkRect.set(20.1f, 10.6f, 25.0f, 15.2f)
-                canvas.drawArc(winkRect, 200f, 140f, false, paint)
-
-                paint.style = Paint.Style.FILL
-                canvas.drawCircle(22.75f, 19.5f, 2.0f, paint)
-            }
-            AppTheme.KIRBY -> {
-                // Kirby Warp Star emblem
-                paint.style = Paint.Style.STROKE
-                paint.strokeCap = Paint.Cap.ROUND
-                paint.strokeWidth = 1.9f
-                paint.color = Color.parseColor("#FFB7D5")
-                rect.set(4.6f, 4.6f, 27.4f, 27.4f)
-                canvas.drawArc(rect, -30f, 140f, false, paint)
-                canvas.drawArc(rect, 150f, 140f, false, paint)
-
-                starPath.reset()
-                for (i in 0 until 10) {
-                    val angle = Math.toRadians((-90 + i * 36).toDouble())
-                    val r = if (i % 2 == 0) 8.6f else 3.8f
-                    val sx = 16f + (cos(angle) * r).toFloat()
-                    val sy = 16f + (sin(angle) * r).toFloat()
-                    if (i == 0) starPath.moveTo(sx, sy) else starPath.lineTo(sx, sy)
-                }
-                starPath.close()
-                paint.style = Paint.Style.FILL
-                paint.color = Color.parseColor("#FFE066")
-                canvas.drawPath(starPath, paint)
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 0.85f
-                paint.strokeJoin = Paint.Join.ROUND
-                paint.color = Color.parseColor("#FFB7D5")
-                canvas.drawPath(starPath, paint)
-
-                paint.style = Paint.Style.FILL
-                paint.color = Color.parseColor("#4DA6FF")
-                canvas.drawCircle(25.5f, 8.5f, 1.8f, paint)
-                paint.color = Color.parseColor("#FFF9FA")
-                canvas.drawCircle(6.8f, 22.2f, 1.4f, paint)
-            }
-        }
         canvas.restore()
     }
 }
@@ -284,80 +178,14 @@ internal fun Context.rippleSurface(
 }
 
 internal fun Context.makeObsidianDeck(): LinearLayout {
-    if (ThemeStore.currentTheme == AppTheme.GLASS) {
-        return liquidPanel().apply {
-            setPadding(context.dp(16), context.dp(15), context.dp(16), context.dp(15))
-        }
-    }
-    val ctx = this
-    return LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL
-        val showBorder = P.IS_DARK || !P.IS_CABIN_DARK
-        background = ctx.roundedSurface(P.CABIN, if (showBorder) P.CABIN_BORDER else null, 22f, if (showBorder) 1 else 0)
-        elevation = ctx.dp(if (P.IS_CABIN_DARK && !P.IS_DARK) 4 else 2).toFloat()
-        setPadding(ctx.dp(16), ctx.dp(11), ctx.dp(16), ctx.dp(15))
-
-        // Signature Twin-Color Accent Rail
-        val rail = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        val left = View(ctx).apply { background = ctx.roundedSurface(P.RAIL_LEFT, null, 999f, 0) }
-        val right = View(ctx).apply { background = ctx.roundedSurface(P.RAIL_RIGHT, null, 999f, 0) }
-        rail.addView(left, LinearLayout.LayoutParams(0, ctx.dp(3), 1f).apply { rightMargin = ctx.dp(6) })
-        rail.addView(right, LinearLayout.LayoutParams(0, ctx.dp(3), 1f))
-        addView(rail, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(3)).apply {
-            bottomMargin = ctx.dp(12)
-        })
+    return liquidPanel().apply {
+        setPadding(context.dp(16), context.dp(15), context.dp(16), context.dp(15))
     }
 }
 
 internal fun Context.makeWhiteCard(): LinearLayout {
-    if (ThemeStore.currentTheme == AppTheme.GLASS) {
-        return liquidPanel().apply {
-            setPadding(context.dp(15), context.dp(14), context.dp(15), context.dp(14))
-        }
-    }
-    val ctx = this
-    return LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL
-        background = ctx.roundedSurface(P.SURFACE, P.BORDER, 20f, 1)
-        elevation = ctx.dp(1).toFloat()
-        setPadding(ctx.dp(15), ctx.dp(14), ctx.dp(15), ctx.dp(14))
-    }
-}
-
-internal fun Context.makeTabButton(label: String, onClick: () -> Unit): Button {
-    val ctx = this
-    return Button(ctx).apply {
-        text = label
-        textSize = 13f
-        typeface = Typeface.DEFAULT_BOLD
-        isAllCaps = false
-        minHeight = 0
-        minimumHeight = 0
-        setPadding(ctx.dp(8), ctx.dp(9), ctx.dp(8), ctx.dp(9))
-        stateListAnimator = null
-        setOnClickListener {
-            hapticTap()
-            onClick()
-        }
-    }
-}
-
-internal fun Context.styleTabButton(btn: Button, active: Boolean) {
-    if (active) {
-        btn.setTextColor(Color.parseColor(P.TEXT))
-        btn.background = roundedSurface(
-            if (P.IS_DARK) (if (ThemeStore.currentTheme == AppTheme.KIRBY) "#2E2448" else "#1E2640") else P.SURFACE,
-            if (P.IS_DARK) P.CABIN_BORDER else null,
-            999f,
-            if (P.IS_DARK) 1 else 0
-        )
-        btn.elevation = dp(2).toFloat()
-    } else {
-        btn.setTextColor(Color.parseColor(P.TEXT_SEC))
-        btn.background = null
-        btn.elevation = 0f
+    return liquidPanel().apply {
+        setPadding(context.dp(15), context.dp(14), context.dp(15), context.dp(14))
     }
 }
 
@@ -365,7 +193,7 @@ internal fun Context.makeSolidButton(
     label: String,
     fillHex: String,
     textHex: String,
-    heightDp: Int,
+    @Suppress("UNUSED_PARAMETER") heightDp: Int,
     onClick: () -> Unit
 ): Button {
     val ctx = this
@@ -415,7 +243,7 @@ internal fun Context.makePillBtn(
 
 internal fun Context.styleFilterPill(btn: Button, active: Boolean) {
     btn.setTextColor(Color.parseColor(if (active) P.CYAN_INK else P.TEXT_SEC))
-    btn.background = rippleSurface(if (active) P.CYAN_SOFT else P.WELL, if (active && P.IS_DARK) P.CYAN else null, P.RIPPLE, 999f)
+    btn.background = rippleSurface(if (active) P.CYAN_SOFT else P.WELL, if (active) P.CYAN else P.BORDER, P.RIPPLE, 999f)
 }
 
 internal fun Context.makeEditText(hintStr: String): EditText {
@@ -426,7 +254,7 @@ internal fun Context.makeEditText(hintStr: String): EditText {
         isSingleLine = true
         setTextColor(Color.parseColor(P.TEXT))
         setHintTextColor(Color.parseColor(P.MUTED))
-        background = ctx.roundedSurface(P.WELL, if (P.IS_DARK) P.BORDER else null, 12f, if (P.IS_DARK) 1 else 0)
+        background = ctx.roundedSurface(P.WELL, P.BORDER, 12f, 1)
         setPadding(ctx.dp(13), ctx.dp(10), ctx.dp(13), ctx.dp(10))
     }
 }

@@ -7,10 +7,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
-import dev.liquidglass.components.GlassPopupOverlay
-import dev.liquidglass.components.GlassPopupOpening
 import android.widget.ScrollView
 import android.widget.TextView
+import dev.liquidglass.components.GlassPopupOpening
+import dev.liquidglass.components.GlassPopupOverlay
 import dev.liquidglass.core.GlassIconType
 import dev.liquidglass.core.GlassIcons
 
@@ -26,8 +26,10 @@ internal fun Context.showWinkMenu(anchor: View, proxy: ProxyTabController?, sele
         panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
         val height = minOf(panel.measuredHeight, anchor.rootView.height - dp(110))
         (panel.parent as? ScrollView)?.removeView(panel)
-        popup = GlassPopupOverlay(ctx, anchor, GlassPopupOpening.STRETCH, width, height,
-            ScrollView(ctx).apply { addView(panel) })
+        popup = GlassPopupOverlay(
+            ctx, anchor, GlassPopupOpening.STRETCH, width, height,
+            ScrollView(ctx).apply { addView(panel) }
+        )
         popup.show()
     }
 
@@ -41,8 +43,10 @@ internal fun Context.showWinkMenu(anchor: View, proxy: ProxyTabController?, sele
         }
         item.addView(object : View(ctx) {
             override fun onDraw(canvas: Canvas) {
-                GlassIcons.draw(canvas, icon, width / 2f, height / 2f, width.toFloat(),
-                    Color.parseColor(P.CYAN_INK), dp(2).toFloat())
+                GlassIcons.draw(
+                    canvas, icon, width / 2f, height / 2f, width.toFloat(),
+                    Color.parseColor(P.CYAN_INK), dp(2).toFloat()
+                )
             }
         }, LinearLayout.LayoutParams(dp(21), dp(21)))
         item.addView(TextView(ctx).apply {
@@ -59,8 +63,10 @@ internal fun Context.showWinkMenu(anchor: View, proxy: ProxyTabController?, sele
     }
 
     fun divider() {
-        panel.addView(View(ctx).apply { setBackgroundColor(Color.parseColor(P.BORDER)) },
-            LinearLayout.LayoutParams(-1, dp(1)).apply { setMargins(dp(12), dp(3), dp(12), dp(3)) })
+        panel.addView(
+            View(ctx).apply { setBackgroundColor(Color.parseColor(P.DIVIDER)) },
+            LinearLayout.LayoutParams(-1, dp(1)).apply { setMargins(dp(12), dp(3), dp(12), dp(3)) }
+        )
     }
 
     if (proxy != null) {
@@ -74,17 +80,15 @@ internal fun Context.showWinkMenu(anchor: View, proxy: ProxyTabController?, sele
         }
         divider()
     }
-    row("外观主题", GlassIconType.SPARKLE, ThemeStore.currentTheme.label + "  ›") {
-        panel.removeAllViews()
-        for (theme in AppTheme.values()) {
-            val selected = theme == ThemeStore.currentTheme
-            row(theme.label, if (selected) GlassIconType.CHECK else GlassIconType.SPARKLE, selected = selected) {
-                popup.dismiss()
-                select(theme)
-            }
-        }
-        popup.dismissImmediate()
-        open()
+
+    val nextTheme = ThemeStore.currentTheme.toggled()
+    row(
+        label = if (nextTheme.isDark) "切换到深色模式" else "切换到浅色模式",
+        icon = if (nextTheme.isDark) GlassIconType.MOON else GlassIconType.SUN,
+        suffix = ThemeStore.currentTheme.label
+    ) {
+        popup.dismiss()
+        select(nextTheme)
     }
     open()
 }
