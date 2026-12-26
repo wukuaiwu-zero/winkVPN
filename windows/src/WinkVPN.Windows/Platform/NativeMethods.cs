@@ -12,6 +12,7 @@ internal static class NativeMethods
 
     public const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
     public const int JobObjectExtendedLimitInformation = 9;
+    public const uint CTRL_C_EVENT = 0;
     public const uint CTRL_BREAK_EVENT = 1;
 
     public const uint SC_MANAGER_CONNECT = 0x0001;
@@ -90,7 +91,7 @@ internal static class NativeMethods
         [FieldOffset(84)] public uint LastReachable;
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 176)]
+    [StructLayout(LayoutKind.Explicit, Size = 168)]
     public struct MIB_IPINTERFACE_ROW
     {
         [FieldOffset(0)] public ushort Family;
@@ -197,14 +198,27 @@ internal static class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool GenerateConsoleCtrlEvent(uint dwCtrlEvent, uint dwProcessGroupId);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetConsoleCtrlHandler(IntPtr handlerRoutine, bool add);
+
     [DllImport("kernel32.dll")]
     public static extern ulong GetTickCount64();
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
 
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
+
     [DllImport("powrprof.dll", SetLastError = true)]
-    public static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static extern bool SetSuspendState(
+        [MarshalAs(UnmanagedType.U1)] bool hibernate,
+        [MarshalAs(UnmanagedType.U1)] bool forceCritical,
+        [MarshalAs(UnmanagedType.U1)] bool disableWakeEvent);
 
     [DllImport("powrprof.dll")]
     public static extern int CallNtPowerInformation(int informationLevel, IntPtr inputBuffer, uint inputBufferLength, out uint outputBuffer, uint outputBufferLength);

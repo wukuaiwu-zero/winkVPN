@@ -1,15 +1,15 @@
 using System.Windows;
 using System.Windows.Controls;
 using WinkVPN.Core.Models;
+using WinkVPN.Windows.Platform;
 using WinkVPN.Windows.ViewModels;
-using Clipboard = System.Windows.Clipboard;
 
 namespace WinkVPN.Windows.Views.Dialogs;
 
 public sealed class GuideDialog : DialogWindow
 {
     public GuideDialog(MainViewModel vm, Action openSettings)
-        : base("Switch 配网教程", "3 步完成主机连接", width: 560, maxHeight: 700)
+        : base("Switch 配网教程", "3 步完成主机连接", width: 560, maxHeight: 700, toastSource: vm)
     {
         var st = vm.Status;
         var isDownload = st.Mode == WinkModes.DownloadProxy;
@@ -23,7 +23,6 @@ public sealed class GuideDialog : DialogWindow
             ? "当前为【轻量下载模式】：Switch 保持自动 IP、路由器网关与自动 DNS，仅需开启代理服务器并填写电脑 IP 与代理端口，无需认证。"
             : "当前为【主机网关模式】：在 Switch Wi-Fi「更改设置」中将 IP 地址与 DNS 设为手动，代理服务器设为关闭，按下方参数逐项填写。", topMargin: 0, bottomMargin: 8));
 
-        // Copyable parameters table
         var rows = new StackPanel();
         if (isDownload)
         {
@@ -52,7 +51,7 @@ public sealed class GuideDialog : DialogWindow
 
         var settingsBtn = MakeButton("打开设置", "PrimaryButton");
         settingsBtn.Click += (_, _) => { Close(); openSettings(); };
-        FooterPanel.Children.Add(settingsBtn);
+        AddFooterButton(settingsBtn);
     }
 
     private static void AddParamRow(StackPanel host, string key, string value, MainViewModel vm, bool copyable = true)
@@ -78,8 +77,7 @@ public sealed class GuideDialog : DialogWindow
             var btn = MakeButton("复制", "PillButton", leftMargin: 8);
             btn.Click += (_, _) =>
             {
-                Clipboard.SetText(value);
-                vm.ShowToast($"已复制 {key}：{value}");
+                vm.ShowToast(UiClipboard.TryCopy(value) ? $"已复制 {key}：{value}" : "剪贴板被占用，请重试");
             };
             Grid.SetColumn(btn, 2);
             g.Children.Add(btn);

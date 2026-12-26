@@ -5,17 +5,17 @@
         xmlns:conv="clr-namespace:WinkVPN.Windows.Converters"
         Title="WinkVPN · Switch 加速"
         Width="1080"
-        Height="780"
-        MinWidth="900"
-        MinHeight="640"
+        Height="760"
+        MinWidth="880"
+        MinHeight="540"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgBrush}"
         Foreground="{DynamicResource InkBrush}"
         FontFamily="{StaticResource UiFont}">
   <WindowChrome.WindowChrome>
     <WindowChrome CaptionHeight="52"
-                  CornerRadius="12"
-                  GlassFrameThickness="0"
+                  CornerRadius="0"
+                  GlassFrameThickness="0,0,0,1"
                   ResizeBorderThickness="6"
                   UseAeroCaptionButtons="False" />
   </WindowChrome.WindowChrome>
@@ -24,593 +24,622 @@
     <conv:BoolToVisibilityConverter x:Key="BoolToVis" />
     <conv:InverseBoolConverter x:Key="InverseBool" />
     <conv:BoolToActiveTagConverter x:Key="BoolToActiveTag" />
-    <conv:SelectedNodeBorderBrushConverter x:Key="NodeBorderBrush" />
-    <conv:SelectedNodeBgConverter x:Key="NodeBgBrush" />
-    <conv:DelayStateBrushConverter x:Key="DelayBrush" />
     <conv:NoticeBgConverter x:Key="NoticeBg" />
     <conv:NoticeFgConverter x:Key="NoticeFg" />
+
+    <!-- Theme-reactive node row & delay button styles (zero rebuild on live theme switch) -->
+    <Style x:Key="NodeRowBorderStyle" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource PanelAltBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="11" />
+      <Setter Property="Padding" Value="10,9" />
+      <Setter Property="Margin" Value="0,0,0,7" />
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+          <Setter Property="Background" Value="{DynamicResource AccentTintBrush}" />
+          <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+
+    <Style x:Key="NodeDelayButtonStyle" TargetType="Button" BasedOn="{StaticResource ColumnHeaderButton}">
+      <Setter Property="Foreground" Value="{DynamicResource DimBrush}" />
+      <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding DelayState}" Value="ok">
+          <Setter Property="Foreground" Value="{DynamicResource OkBrush}" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding DelayState}" Value="error">
+          <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding DelayState}" Value="pending">
+          <Setter Property="Foreground" Value="{DynamicResource WarnBrush}" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
   </Window.Resources>
 
-  <Grid>
-    <Grid.RowDefinitions>
-      <RowDefinition Height="52" />
-      <RowDefinition Height="*" />
-    </Grid.RowDefinitions>
+  <Border x:Name="WindowRootBorder"
+          BorderThickness="1"
+          BorderBrush="{DynamicResource LineBrush}"
+          Background="{DynamicResource BgBrush}">
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="52" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
 
-    <!-- Custom Native Titlebar -->
-    <Border Grid.Row="0"
-            Background="{DynamicResource PanelBrush}"
-            BorderBrush="{DynamicResource LineBrush}"
-            BorderThickness="0,0,0,1">
-      <Grid Margin="16,0,10,0">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="Auto" />
-          <ColumnDefinition Width="*" />
-          <ColumnDefinition Width="Auto" />
-        </Grid.ColumnDefinitions>
-
-        <!-- Brand & Host Badges -->
-        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-          <!-- Vector Wink W Logo -->
-          <Canvas Width="26" Height="22" Margin="0,0,8,0" VerticalAlignment="Center">
-            <Path Data="M 2,4 L 7,18 L 13,7 L 19,18 L 24,4"
-                  Stroke="{DynamicResource AccentBrush}"
-                  StrokeThickness="3.2"
-                  StrokeStartLineCap="Round"
-                  StrokeEndLineCap="Round"
-                  StrokeLineJoin="Round" />
-            <Ellipse Canvas.Left="17" Canvas.Top="1" Width="5" Height="5" Fill="{DynamicResource JoyRightBrush}" />
-          </Canvas>
-          <TextBlock Text="WinkVPN"
-                     FontSize="16"
-                     FontWeight="Bold"
-                     VerticalAlignment="Center"
-                     Foreground="{DynamicResource InkBrush}" />
-          <Border Background="{DynamicResource PanelAltBrush}"
-                  BorderBrush="{DynamicResource LineBrush}"
-                  BorderThickness="1"
-                  CornerRadius="7"
-                  Padding="6,2"
-                  Margin="8,0,0,0"
-                  VerticalAlignment="Center">
-            <TextBlock Text="{Binding AppVersion, StringFormat=v{0}}"
-                       FontSize="11"
-                       FontFamily="{StaticResource MonoFont}"
-                       Foreground="{DynamicResource DimBrush}" />
-          </Border>
-          <Border Background="{DynamicResource PanelAltBrush}"
-                  CornerRadius="7"
-                  Padding="8,3"
-                  Margin="8,0,0,0"
-                  VerticalAlignment="Center">
-            <TextBlock Text="{Binding HostBadge}"
-                       FontSize="11.5"
-                       FontFamily="{StaticResource MonoFont}"
-                       Foreground="{DynamicResource DimBrush}" />
-          </Border>
-          <Border Background="{DynamicResource AccentTintBrush}"
-                  CornerRadius="7"
-                  Padding="7,3"
-                  Margin="6,0,0,0"
-                  VerticalAlignment="Center">
-            <TextBlock Text="{Binding AdminBadge}"
-                       FontSize="11"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource AccentBrush}" />
-          </Border>
-          <Button Content="提权重启"
-                  Style="{StaticResource PillButton}"
-                  Margin="6,0,0,0"
-                  VerticalAlignment="Center"
-                  Visibility="{Binding ShowAdminElevateButton, Converter={StaticResource BoolToVis}}"
-                  WindowChrome.IsHitTestVisibleInChrome="True"
-                  Click="OnElevateClick" />
-        </StackPanel>
-
-        <!-- Action Buttons & Window Controls -->
-        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
-                    WindowChrome.IsHitTestVisibleInChrome="True">
-          <Button Content="手机遥控" Style="{StaticResource PillButton}" Margin="0,0,6,0" Click="OnOpenRemoteClick" />
-          <Button Content="连接诊断" Style="{StaticResource PillButton}" Margin="0,0,6,0" Click="OnOpenDiagnosisClick" />
-          <Button Content="主题" Style="{StaticResource PillButton}" Margin="0,0,6,0" Click="OnOpenThemesClick" />
-          <Button Content="设置" Style="{StaticResource PillButton}" Margin="0,0,12,0" Click="OnOpenSettingsClick" />
-
-          <Button Content="—" Style="{StaticResource TitleBarButton}" ToolTip="最小化" Click="OnMinimizeClick" />
-          <Button x:Name="MaxRestoreButton" Content="□" Style="{StaticResource TitleBarButton}" ToolTip="最大化 / 还原" Click="OnMaxRestoreClick" />
-          <Button Content="✕" Style="{StaticResource CloseTitleButton}" ToolTip="隐藏到系统托盘" Click="OnCloseToTrayClick" />
-        </StackPanel>
-      </Grid>
-    </Border>
-
-    <!-- Main Scrollable Workbench -->
-    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-      <StackPanel MaxWidth="1120" Margin="20,16,20,24">
-
-        <!-- Conflict / Recovery Notice Banner -->
-        <Border Visibility="{Binding HasNotice, Converter={StaticResource BoolToVis}}"
-                Background="{Binding NoticeIsBlocking, Converter={StaticResource NoticeBg}}"
-                BorderBrush="{Binding NoticeIsBlocking, Converter={StaticResource NoticeFg}}"
-                BorderThickness="1"
-                CornerRadius="12"
-                Padding="14,10"
-                Margin="0,0,0,12">
-          <DockPanel LastChildFill="True">
-            <Button DockPanel.Dock="Right" Content="查看诊断" Style="{StaticResource PillButton}" Margin="12,0,0,0" Click="OnOpenDiagnosisClick" />
-            <TextBlock Text="{Binding NoticeText}"
-                       Foreground="{Binding NoticeIsBlocking, Converter={StaticResource NoticeFg}}"
-                       FontSize="12.5"
-                       FontWeight="Medium"
-                       TextWrapping="Wrap"
-                       VerticalAlignment="Center" />
-          </DockPanel>
-        </Border>
-
-        <!-- Idle Auto-Stop Countdown Banner -->
-        <Border Visibility="{Binding HasIdleCountdown, Converter={StaticResource BoolToVis}}"
-                Background="{DynamicResource AccentTintBrush}"
-                BorderBrush="{DynamicResource AccentBrush}"
-                BorderThickness="1"
-                CornerRadius="12"
-                Padding="14,10"
-                Margin="0,0,0,12">
-          <DockPanel LastChildFill="True">
-            <Button DockPanel.Dock="Right" Content="本次继续加速" Style="{StaticResource PrimaryButton}" Padding="12,5" Margin="12,0,0,0" Click="OnCancelIdleClick" />
-            <TextBlock Text="{Binding IdleCountdownText}"
-                       Foreground="{DynamicResource InkBrush}"
-                       FontSize="13"
-                       FontWeight="SemiBold"
-                       VerticalAlignment="Center" />
-          </DockPanel>
-        </Border>
-
-        <!-- Dashboard Row: Hero + Switch Setup -->
-        <Grid Margin="0,0,0,14">
+      <!-- Custom Native Titlebar -->
+      <Border Grid.Row="0"
+              Background="{DynamicResource PanelBrush}"
+              BorderBrush="{DynamicResource LineBrush}"
+              BorderThickness="0,0,0,1">
+        <Grid Margin="16,0,10,0">
           <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="1.45*" />
-            <ColumnDefinition Width="14" />
-            <ColumnDefinition Width="1*" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
 
-          <!-- Hero Card -->
-          <Border Grid.Column="0"
-                  Background="{DynamicResource HeroBrush}"
-                  CornerRadius="18"
-                  Padding="22,20">
+          <!-- Brand & Host Badges -->
+          <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+            <Canvas Width="26" Height="22" Margin="0,0,8,0" VerticalAlignment="Center">
+              <Path Data="M 2,4 L 7,18 L 13,7 L 19,18 L 24,4"
+                    Stroke="{DynamicResource AccentBrush}"
+                    StrokeThickness="3.2"
+                    StrokeStartLineCap="Round"
+                    StrokeEndLineCap="Round"
+                    StrokeLineJoin="Round" />
+              <Ellipse Canvas.Left="17" Canvas.Top="1" Width="5" Height="5" Fill="{DynamicResource JoyRightBrush}" />
+            </Canvas>
+            <TextBlock Text="WinkVPN"
+                       FontSize="16"
+                       FontWeight="Bold"
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource InkBrush}" />
+            <Border Background="{DynamicResource PanelAltBrush}"
+                    BorderBrush="{DynamicResource LineBrush}"
+                    BorderThickness="1"
+                    CornerRadius="7"
+                    Padding="6,2"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Center">
+              <TextBlock Text="{Binding AppVersion, StringFormat=v{0}}"
+                         FontSize="11"
+                         FontFamily="{StaticResource MonoFont}"
+                         Foreground="{DynamicResource DimBrush}" />
+            </Border>
+            <Border Background="{DynamicResource PanelAltBrush}"
+                    CornerRadius="7"
+                    Padding="8,3"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Center">
+              <TextBlock Text="{Binding HostBadge}"
+                         FontSize="11.5"
+                         FontFamily="{StaticResource MonoFont}"
+                         Foreground="{DynamicResource DimBrush}" />
+            </Border>
+            <Border Background="{DynamicResource AccentTintBrush}"
+                    CornerRadius="7"
+                    Padding="7,3"
+                    Margin="6,0,0,0"
+                    VerticalAlignment="Center">
+              <TextBlock Text="{Binding AdminBadge}"
+                         FontSize="11"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource AccentBrush}" />
+            </Border>
+            <Button Content="提权重启"
+                    Style="{StaticResource PillButton}"
+                    Margin="6,0,0,0"
+                    VerticalAlignment="Center"
+                    Visibility="{Binding ShowAdminElevateButton, Converter={StaticResource BoolToVis}}"
+                    WindowChrome.IsHitTestVisibleInChrome="True"
+                    Click="OnElevateClick" />
+          </StackPanel>
+
+          <!-- Action Buttons & Window Controls -->
+          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
+                      WindowChrome.IsHitTestVisibleInChrome="True">
+            <Button Content="手机遥控" Style="{StaticResource PillButton}" Margin="0,0,6,0" Click="OnOpenRemoteClick" />
+            <Button Content="连接诊断" Style="{StaticResource PillButton}" Margin="0,0,6,0" Click="OnOpenDiagnosisClick" />
+            <Button Content="主题" Style="{StaticResource PillButton}" Margin="0,0,6,0" Click="OnOpenThemesClick" />
+            <Button Content="设置" Style="{StaticResource PillButton}" Margin="0,0,12,0" Click="OnOpenSettingsClick" />
+
+            <Button Content="—" Style="{StaticResource TitleBarButton}" ToolTip="最小化" Click="OnMinimizeClick" />
+            <Button x:Name="MaxRestoreButton" Content="□" Style="{StaticResource TitleBarButton}" ToolTip="最大化 / 还原" Click="OnMaxRestoreClick" />
+            <Button Content="✕" Style="{StaticResource CloseTitleButton}" ToolTip="隐藏到系统托盘" Click="OnCloseToTrayClick" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- Main Scrollable Workbench -->
+      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel MaxWidth="1120" Margin="20,16,20,24">
+
+          <!-- Conflict / Recovery Notice Banner -->
+          <Border Visibility="{Binding HasNotice, Converter={StaticResource BoolToVis}}"
+                  Background="{Binding NoticeIsBlocking, Converter={StaticResource NoticeBg}}"
+                  BorderBrush="{Binding NoticeIsBlocking, Converter={StaticResource NoticeFg}}"
+                  BorderThickness="1"
+                  CornerRadius="12"
+                  Padding="14,10"
+                  Margin="0,0,0,12">
+            <DockPanel LastChildFill="True">
+              <Button DockPanel.Dock="Right" Content="查看诊断" Style="{StaticResource PillButton}" Margin="12,0,0,0" Click="OnOpenDiagnosisClick" />
+              <TextBlock Text="{Binding NoticeText}"
+                         Foreground="{Binding NoticeIsBlocking, Converter={StaticResource NoticeFg}}"
+                         FontSize="12.5"
+                         FontWeight="Medium"
+                         TextWrapping="Wrap"
+                         VerticalAlignment="Center" />
+            </DockPanel>
+          </Border>
+
+          <!-- Idle Auto-Stop Countdown Banner -->
+          <Border Visibility="{Binding HasIdleCountdown, Converter={StaticResource BoolToVis}}"
+                  Background="{DynamicResource AccentTintBrush}"
+                  BorderBrush="{DynamicResource AccentBrush}"
+                  BorderThickness="1"
+                  CornerRadius="12"
+                  Padding="14,10"
+                  Margin="0,0,0,12">
+            <DockPanel LastChildFill="True">
+              <Button DockPanel.Dock="Right" Content="本次继续加速" Style="{StaticResource PrimaryButton}" Padding="12,5" Margin="12,0,0,0" Click="OnCancelIdleClick" />
+              <TextBlock Text="{Binding IdleCountdownText}"
+                         Foreground="{DynamicResource InkBrush}"
+                         FontSize="13"
+                         FontWeight="SemiBold"
+                         VerticalAlignment="Center" />
+            </DockPanel>
+          </Border>
+
+          <!-- Dashboard Row: Hero + Switch Setup -->
+          <Grid Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="1.45*" />
+              <ColumnDefinition Width="14" />
+              <ColumnDefinition Width="1*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Hero Card -->
+            <Border Grid.Column="0"
+                    Background="{DynamicResource HeroBrush}"
+                    CornerRadius="18"
+                    Padding="22,20">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="1.25*" />
+                  <ColumnDefinition Width="1*" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                  <!-- Engine Mode Selector -->
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                    <Button Content="{Binding GatewayModeLabel}"
+                            Style="{StaticResource HeroModeButton}"
+                            Tag="{Binding IsGatewayMode, Converter={StaticResource BoolToActiveTag}}"
+                            IsEnabled="{Binding CanSwitchMode}"
+                            Margin="0,0,8,0"
+                            Click="OnSwitchToGatewayClick" />
+                    <Button Content="轻量下载"
+                            Style="{StaticResource HeroModeButton}"
+                            Tag="{Binding IsDownloadMode, Converter={StaticResource BoolToActiveTag}}"
+                            IsEnabled="{Binding CanSwitchMode}"
+                            Click="OnSwitchToDownloadClick" />
+                  </StackPanel>
+
+                  <TextBlock Text="{Binding Headline}"
+                             FontSize="22"
+                             FontWeight="Bold"
+                             Foreground="{DynamicResource HeroInkBrush}"
+                             TextWrapping="Wrap"
+                             Margin="0,0,0,8" />
+
+                  <TextBlock Text="{Binding Subtitle}"
+                             FontSize="12.5"
+                             Opacity="0.88"
+                             Foreground="{DynamicResource HeroInkBrush}"
+                             TextWrapping="Wrap"
+                             Margin="0,0,0,18" />
+
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="{Binding BoostButtonText}"
+                            Style="{StaticResource HeroCtaButton}"
+                            IsEnabled="{Binding CanToggleBoost}"
+                            Click="OnToggleBoostClick" />
+                    <TextBlock Text="{Binding ElapsedText}"
+                               FontSize="12.5"
+                               FontFamily="{StaticResource MonoFont}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource HeroInkBrush}"
+                               Opacity="0.85"
+                               Margin="14,0,0,0"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+                </StackPanel>
+
+                <!-- Native DirectX Vector Switch OLED Illustration -->
+                <controls:SwitchHeroControl Grid.Column="1"
+                                            IsBoosting="{Binding IsBoosting}"
+                                            MinHeight="170"
+                                            Margin="8,0,0,0" />
+              </Grid>
+            </Border>
+
+            <!-- Setup / Live Console Summary Card -->
+            <Border Grid.Column="2" Style="{StaticResource CardBorder}">
+              <DockPanel LastChildFill="True">
+                <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="{Binding SetupCardTitle}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Content="修改 IP" Style="{StaticResource PillButton}" Margin="0,0,6,0"
+                          Visibility="{Binding ShowEditAddressButton, Converter={StaticResource BoolToVis}}"
+                          Click="OnEditIpClick" />
+                  <Button Grid.Column="2" Content="配网教程 ›" Style="{StaticResource PillButton}" Click="OnOpenGuideClick" />
+                </Grid>
+
+                <TextBlock DockPanel.Dock="Bottom"
+                           Text="{Binding NextStepHint}"
+                           Style="{StaticResource DimLabel}"
+                           TextWrapping="Wrap"
+                           Margin="0,10,0,0" />
+
+                <ItemsControl ItemsSource="{Binding SetupRows}" VerticalAlignment="Center">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border Background="{DynamicResource PanelAltBrush}"
+                              CornerRadius="9"
+                              Padding="10,7"
+                              Margin="0,0,0,6">
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="92" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{Binding Key}" Style="{StaticResource DimLabel}" VerticalAlignment="Center" />
+                          <TextBlock Grid.Column="1" Text="{Binding Value}"
+                                     FontFamily="{StaticResource MonoFont}"
+                                     FontSize="12.5"
+                                     FontWeight="SemiBold"
+                                     Foreground="{DynamicResource InkBrush}"
+                                     VerticalAlignment="Center"
+                                     TextTrimming="CharacterEllipsis" />
+                          <Button Grid.Column="2" Content="复制"
+                                  Style="{StaticResource PillButton}"
+                                  Padding="7,2"
+                                  FontSize="11"
+                                  Visibility="{Binding Copyable, Converter={StaticResource BoolToVis}}"
+                                  Tag="{Binding}"
+                                  Click="OnCopySetupValueClick" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </DockPanel>
+            </Border>
+          </Grid>
+
+          <!-- 4-Card Telemetry Strip -->
+          <Grid Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="1*" />
+              <ColumnDefinition Width="12" />
+              <ColumnDefinition Width="1*" />
+              <ColumnDefinition Width="12" />
+              <ColumnDefinition Width="1*" />
+              <ColumnDefinition Width="12" />
+              <ColumnDefinition Width="1.65*" />
+            </Grid.ColumnDefinitions>
+
+            <Button Grid.Column="0" Style="{StaticResource KpiCardButton}" Click="OnOpenDiagnosisClick">
+              <StackPanel>
+                <TextBlock Text="{Binding ServiceLabel}" Style="{StaticResource DimLabel}" Margin="0,0,0,5" />
+                <TextBlock Text="{Binding PcStateText}" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource InkBrush}" />
+              </StackPanel>
+            </Button>
+
+            <Button Grid.Column="2" Style="{StaticResource KpiCardButton}" Click="OnOpenGuideClick">
+              <StackPanel>
+                <TextBlock Text="Switch 接入" Style="{StaticResource DimLabel}" Margin="0,0,0,5" />
+                <TextBlock Text="{Binding ConsoleStateText}" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+            </Button>
+
+            <Button Grid.Column="4" Style="{StaticResource KpiCardButton}" Click="OnRouteCheckClick">
+              <StackPanel>
+                <TextBlock Text="线路检测" Style="{StaticResource DimLabel}" Margin="0,0,0,5" />
+                <TextBlock Text="{Binding NodeStateText}" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+            </Button>
+
+            <Button Grid.Column="6" Style="{StaticResource KpiCardButton}" Click="OnOpenDiagnosisClick">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="14" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                    <TextBlock Text="↓ " Foreground="{DynamicResource AccentBrush}" FontWeight="Bold" FontSize="12" />
+                    <TextBlock Text="{Binding DownRateText}" FontFamily="{StaticResource MonoFont}" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource InkBrush}" />
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="↑ " Foreground="{DynamicResource JoyRightBrush}" FontWeight="Bold" FontSize="12" />
+                    <TextBlock Text="{Binding UpRateText}" FontFamily="{StaticResource MonoFont}" FontSize="12" Foreground="{DynamicResource DimBrush}" />
+                  </StackPanel>
+                </StackPanel>
+                <controls:ThroughputChartControl Grid.Column="2"
+                                                 Samples="{Binding ThroughputHistory}"
+                                                 Height="42"
+                                                 VerticalAlignment="Center" />
+              </Grid>
+            </Button>
+          </Grid>
+
+          <!-- Live Health Pulse Strip -->
+          <Border Visibility="{Binding ShowPulseStrip, Converter={StaticResource BoolToVis}}"
+                  Style="{StaticResource CardBorder}"
+                  Padding="16,11"
+                  Margin="0,0,0,14">
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1.25*" />
-                <ColumnDefinition Width="1*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
               </Grid.ColumnDefinitions>
 
-              <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                <!-- Engine Mode Selector -->
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                  <Button Content="{Binding GatewayModeLabel}"
-                          Style="{StaticResource HeroModeButton}"
-                          Tag="{Binding IsGatewayMode, Converter={StaticResource BoolToActiveTag}}"
-                          IsEnabled="{Binding IsBoosting, Converter={StaticResource InverseBool}}"
-                          Margin="0,0,8,0"
-                          Click="OnSwitchToGatewayClick" />
-                  <Button Content="轻量下载"
-                          Style="{StaticResource HeroModeButton}"
-                          Tag="{Binding IsDownloadMode, Converter={StaticResource BoolToActiveTag}}"
-                          IsEnabled="{Binding IsBoosting, Converter={StaticResource InverseBool}}"
-                          Click="OnSwitchToDownloadClick" />
-                </StackPanel>
-
-                <TextBlock Text="{Binding Headline}"
-                           FontSize="22"
-                           FontWeight="Bold"
-                           Foreground="{DynamicResource HeroInkBrush}"
-                           TextWrapping="Wrap"
-                           Margin="0,0,0,8" />
-
-                <TextBlock Text="{Binding Subtitle}"
-                           FontSize="12.5"
-                           Opacity="0.88"
-                           Foreground="{DynamicResource HeroInkBrush}"
-                           TextWrapping="Wrap"
-                           Margin="0,0,0,18" />
-
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                  <Button Content="{Binding BoostButtonText}"
-                          Style="{StaticResource HeroCtaButton}"
-                          IsEnabled="{Binding CanToggleBoost}"
-                          Click="OnToggleBoostClick" />
-                  <TextBlock Text="{Binding ElapsedText}"
-                             FontSize="12.5"
-                             FontFamily="{StaticResource MonoFont}"
-                             FontWeight="SemiBold"
-                             Foreground="{DynamicResource HeroInkBrush}"
-                             Opacity="0.85"
-                             Margin="14,0,0,0"
-                             VerticalAlignment="Center" />
-                </StackPanel>
+              <StackPanel Grid.Column="0" Margin="0,0,20,0">
+                <TextBlock Text="{Binding ProbeKindText}" Style="{StaticResource DimLabel}" />
+                <TextBlock Text="{Binding PulseRttText}" FontFamily="{StaticResource MonoFont}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource OkBrush}" />
               </StackPanel>
 
-              <!-- Native DirectX Vector Switch OLED Illustration -->
-              <controls:SwitchHeroControl Grid.Column="1"
-                                          IsBoosting="{Binding IsBoosting}"
-                                          MinHeight="170"
-                                          Margin="8,0,0,0" />
+              <StackPanel Grid.Column="1" Margin="0,0,20,0">
+                <TextBlock Text="平均往返" Style="{StaticResource DimLabel}" />
+                <TextBlock Text="{Binding PulseAvgText}" FontFamily="{StaticResource MonoFont}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource InkBrush}" />
+              </StackPanel>
+
+              <StackPanel Grid.Column="2" Margin="0,0,20,0">
+                <TextBlock Text="抖动" Style="{StaticResource DimLabel}" />
+                <TextBlock Text="{Binding PulseJitterText}" FontFamily="{StaticResource MonoFont}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource InkBrush}" />
+              </StackPanel>
+
+              <StackPanel Grid.Column="3" Margin="0,0,20,0">
+                <TextBlock Text="探测丢失" Style="{StaticResource DimLabel}" />
+                <TextBlock Text="{Binding PulseLossText}" FontFamily="{StaticResource MonoFont}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource InkBrush}" />
+              </StackPanel>
+
+              <controls:LinkSparklineControl Grid.Column="4"
+                                             Points="{Binding PulsePoints}"
+                                             Height="34"
+                                             Margin="4,0,16,0"
+                                             VerticalAlignment="Center" />
+
+              <Border Grid.Column="5"
+                      Background="{DynamicResource PanelAltBrush}"
+                      CornerRadius="8"
+                      Padding="10,5"
+                      VerticalAlignment="Center">
+                <TextBlock Text="{Binding PulseLockNote}" FontSize="11.5" Foreground="{DynamicResource DimBrush}" />
+              </Border>
             </Grid>
           </Border>
 
-          <!-- Setup / Live Console Summary Card -->
-          <Border Grid.Column="2" Style="{StaticResource CardBorder}">
-            <DockPanel LastChildFill="True">
-              <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
+          <!-- Strategy Action Bar -->
+          <Grid Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button Content="{Binding StrategyButtonText}" Style="{StaticResource GhostButton}" Margin="0,0,8,0" Click="OnOpenSettingsClick" />
+              <Button Content="{Binding FavoriteButtonText}" Style="{StaticResource GhostButton}" Margin="0,0,8,0"
+                      Visibility="{Binding ShowFavoriteButton, Converter={StaticResource BoolToVis}}"
+                      Click="OnToggleFavoriteClick" />
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,8,0"
+                          Visibility="{Binding IsSplitActive, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="下载线路" Style="{StaticResource DimLabel}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <ComboBox x:Name="LiveDownloadCombo"
+                          Style="{StaticResource ModernComboBox}"
+                          Width="190"
+                          IsEnabled="{Binding CanChangeDownloadTag}"
+                          ItemsSource="{Binding AllNodeTags}"
+                          SelectionChanged="OnLiveDownloadSelectionChanged" />
+              </StackPanel>
+            </WrapPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button Content="{Binding SmartButtonText}" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0"
+                      Visibility="{Binding HasNodes, Converter={StaticResource BoolToVis}}"
+                      Click="OnOpenRecommendClick" />
+              <Button Content="加速记录" Style="{StaticResource GhostButton}"
+                      Visibility="{Binding HasSessions, Converter={StaticResource BoolToVis}}"
+                      Click="OnOpenReportsClick" />
+            </StackPanel>
+          </Grid>
+
+          <!-- Node List Panel -->
+          <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+            <StackPanel>
+              <!-- Panel Toolbar -->
+              <Grid Margin="0,0,0,12">
                 <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
-                  <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="{Binding SetupCardTitle}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
-                <Button Grid.Column="1" Content="修改 IP" Style="{StaticResource PillButton}" Margin="0,0,6,0"
-                        Visibility="{Binding ShowEditAddressButton, Converter={StaticResource BoolToVis}}"
-                        Click="OnEditIpClick" />
-                <Button Grid.Column="2" Content="配网教程 ›" Style="{StaticResource PillButton}" Click="OnOpenGuideClick" />
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding NodeListTitle}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding NodeCountText}" Style="{StaticResource DimLabel}" VerticalAlignment="Center" Margin="8,1,12,0" />
+                  <Button Content="{Binding ExpandButtonText}"
+                          Style="{StaticResource PillButton}"
+                          Visibility="{Binding ShowExpandButton, Converter={StaticResource BoolToVis}}"
+                          Click="OnToggleExpandClick" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBox x:Name="SearchBox"
+                           Width="195"
+                           Margin="0,0,10,0"
+                           Style="{StaticResource ModernTextBox}"
+                           controls:PlaceholderHelper.Placeholder="搜索线路、地区或协议"
+                           Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                           ToolTip="按名称、地区或协议过滤线路 (Ctrl+F)"
+                           Visibility="{Binding Expanded, Converter={StaticResource BoolToVis}}" />
+
+                  <Button Content="下载"
+                          Style="{StaticResource SceneTabButton}"
+                          Tag="{Binding IsDownloadScene, Converter={StaticResource BoolToActiveTag}}"
+                          Margin="0,0,6,0"
+                          Click="OnSceneDownloadClick" />
+                  <Button Content="联机"
+                          Style="{StaticResource SceneTabButton}"
+                          Tag="{Binding IsGameScene, Converter={StaticResource BoolToActiveTag}}"
+                          Margin="0,0,8,0"
+                          Click="OnSceneGameClick" />
+
+                  <Button Content="{Binding BatchButtonText}"
+                          Style="{StaticResource PillButton}"
+                          Visibility="{Binding ShowBatchButton, Converter={StaticResource BoolToVis}}"
+                          Click="OnBatchMeasureClick" />
+                </StackPanel>
               </Grid>
 
-              <TextBlock DockPanel.Dock="Bottom"
-                         Text="{Binding NextStepHint}"
-                         Style="{StaticResource DimLabel}"
-                         TextWrapping="Wrap"
-                         Margin="0,10,0,0" />
+              <!-- Column Headers -->
+              <Grid Margin="10,0,10,8" Visibility="{Binding HasVisibleNodes, Converter={StaticResource BoolToVis}}">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="2.5*" />
+                  <ColumnDefinition Width="0.9*" />
+                  <ColumnDefinition Width="1*" />
+                  <ColumnDefinition Width="1*" />
+                  <ColumnDefinition Width="1*" />
+                  <ColumnDefinition Width="90" />
+                </Grid.ColumnDefinitions>
 
-              <ItemsControl ItemsSource="{Binding SetupRows}" VerticalAlignment="Center">
+                <Button Grid.Column="0" Content="线路名称" Style="{StaticResource ColumnHeaderButton}" Click="OnSortDefaultClick" />
+                <TextBlock Grid.Column="1" Text="{Binding MetaColumnHeader}" Style="{StaticResource DimLabel}" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Content="{Binding QualityColumnHeader}" Style="{StaticResource ColumnHeaderButton}" Click="OnSortQualityClick" />
+                <Button Grid.Column="3" Content="{Binding DelayColumnHeader}" Style="{StaticResource ColumnHeaderButton}" Click="OnSortDelayClick" />
+                <TextBlock Grid.Column="4" Text="用途" Style="{StaticResource DimLabel}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="5" Text="操作" Style="{StaticResource DimLabel}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+              </Grid>
+
+              <!-- Node Rows -->
+              <ItemsControl ItemsSource="{Binding VisibleNodes}" Visibility="{Binding HasVisibleNodes, Converter={StaticResource BoolToVis}}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
-                    <Border Background="{DynamicResource PanelAltBrush}"
-                            CornerRadius="9"
-                            Padding="10,7"
-                            Margin="0,0,0,6">
+                    <Border Style="{StaticResource NodeRowBorderStyle}">
                       <Grid>
                         <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="92" />
-                          <ColumnDefinition Width="*" />
-                          <ColumnDefinition Width="Auto" />
+                          <ColumnDefinition Width="2.5*" />
+                          <ColumnDefinition Width="0.9*" />
+                          <ColumnDefinition Width="1*" />
+                          <ColumnDefinition Width="1*" />
+                          <ColumnDefinition Width="1*" />
+                          <ColumnDefinition Width="90" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="{Binding Key}" Style="{StaticResource DimLabel}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" Text="{Binding Value}"
-                                   FontFamily="{StaticResource MonoFont}"
-                                   FontSize="12.5"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource InkBrush}"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" />
-                        <Button Grid.Column="2" Content="复制"
+
+                        <!-- Region Pill + Display Name -->
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                          <Border Background="{DynamicResource PanelBrush}"
+                                  BorderBrush="{DynamicResource LineBrush}"
+                                  BorderThickness="1"
+                                  CornerRadius="6"
+                                  Padding="6,2"
+                                  Margin="0,0,8,0"
+                                  MinWidth="32">
+                            <TextBlock Text="{Binding RegionCode}"
+                                       FontFamily="{StaticResource MonoFont}"
+                                       FontSize="11"
+                                       FontWeight="Bold"
+                                       HorizontalAlignment="Center"
+                                       Foreground="{DynamicResource AccentBrush}" />
+                          </Border>
+                          <TextBlock Text="{Binding DisplayName}"
+                                     FontSize="13"
+                                     FontWeight="SemiBold"
+                                     Foreground="{DynamicResource InkBrush}"
+                                     VerticalAlignment="Center"
+                                     TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <TextBlock Grid.Column="1" Text="{Binding MetaText}" Style="{StaticResource DimLabel}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="{Binding MetricText}" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" />
+
+                        <Button Grid.Column="3"
+                                Content="{Binding DelayText}"
+                                Style="{StaticResource NodeDelayButtonStyle}"
+                                Tag="{Binding Tag}"
+                                Click="OnTestSingleNodeClick" />
+
+                        <TextBlock Grid.Column="4" Text="{Binding UsageText}" Style="{StaticResource DimLabel}" VerticalAlignment="Center" />
+
+                        <Button Grid.Column="5"
+                                Content="{Binding ActionText}"
                                 Style="{StaticResource PillButton}"
-                                Padding="7,2"
-                                FontSize="11"
-                                Visibility="{Binding Copyable, Converter={StaticResource BoolToVis}}"
-                                Tag="{Binding}"
-                                Click="OnCopySetupValueClick" />
+                                HorizontalAlignment="Right"
+                                MinWidth="70"
+                                Tag="{Binding Tag}"
+                                IsEnabled="{Binding IsSelected, Converter={StaticResource InverseBool}}"
+                                Click="OnSelectNodeClick" />
                       </Grid>
                     </Border>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
-            </DockPanel>
+
+              <!-- Empty State -->
+              <Border Visibility="{Binding ShowEmptyNodes, Converter={StaticResource BoolToVis}}"
+                      Background="{DynamicResource PanelAltBrush}"
+                      CornerRadius="10"
+                      Padding="18,22">
+                <TextBlock Text="{Binding EmptyNodesText}"
+                           Style="{StaticResource DimLabel}"
+                           HorizontalAlignment="Center"
+                           TextWrapping="Wrap" />
+              </Border>
+            </StackPanel>
           </Border>
-        </Grid>
 
-        <!-- 4-Card Telemetry Strip -->
-        <Grid Margin="0,0,0,14">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="1*" />
-            <ColumnDefinition Width="12" />
-            <ColumnDefinition Width="1*" />
-            <ColumnDefinition Width="12" />
-            <ColumnDefinition Width="1*" />
-            <ColumnDefinition Width="12" />
-            <ColumnDefinition Width="1.65*" />
-          </Grid.ColumnDefinitions>
+          <!-- Footer -->
+          <DockPanel LastChildFill="True">
+            <Button DockPanel.Dock="Right" Content="管理订阅 ›" Style="{StaticResource PillButton}" Click="OnOpenSettingsClick" />
+            <TextBlock Text="{Binding FooterHintText}" Style="{StaticResource DimLabel}" VerticalAlignment="Center" TextWrapping="Wrap" />
+          </DockPanel>
+        </StackPanel>
+      </ScrollViewer>
 
-          <Button Grid.Column="0" Style="{StaticResource KpiCardButton}" Click="OnOpenDiagnosisClick">
-            <StackPanel>
-              <TextBlock Text="{Binding ServiceLabel}" Style="{StaticResource DimLabel}" Margin="0,0,0,5" />
-              <TextBlock Text="{Binding PcStateText}" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource InkBrush}" />
-            </StackPanel>
-          </Button>
-
-          <Button Grid.Column="2" Style="{StaticResource KpiCardButton}" Click="OnOpenGuideClick">
-            <StackPanel>
-              <TextBlock Text="Switch 接入" Style="{StaticResource DimLabel}" Margin="0,0,0,5" />
-              <TextBlock Text="{Binding ConsoleStateText}" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
-            </StackPanel>
-          </Button>
-
-          <Button Grid.Column="4" Style="{StaticResource KpiCardButton}" Click="OnRouteCheckClick">
-            <StackPanel>
-              <TextBlock Text="线路检测" Style="{StaticResource DimLabel}" Margin="0,0,0,5" />
-              <TextBlock Text="{Binding NodeStateText}" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" TextTrimming="CharacterEllipsis" />
-            </StackPanel>
-          </Button>
-
-          <Button Grid.Column="6" Style="{StaticResource KpiCardButton}" Click="OnOpenDiagnosisClick">
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="14" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
-              <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
-                  <TextBlock Text="↓ " Foreground="{DynamicResource AccentBrush}" FontWeight="Bold" FontSize="12" />
-                  <TextBlock Text="{Binding DownRateText}" FontFamily="{StaticResource MonoFont}" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource InkBrush}" />
-                </StackPanel>
-                <StackPanel Orientation="Horizontal">
-                  <TextBlock Text="↑ " Foreground="{DynamicResource JoyRightBrush}" FontWeight="Bold" FontSize="12" />
-                  <TextBlock Text="{Binding UpRateText}" FontFamily="{StaticResource MonoFont}" FontSize="12" Foreground="{DynamicResource DimBrush}" />
-                </StackPanel>
-              </StackPanel>
-              <controls:ThroughputChartControl Grid.Column="2"
-                                               Samples="{Binding ThroughputHistory}"
-                                               Height="42"
-                                               VerticalAlignment="Center" />
-            </Grid>
-          </Button>
-        </Grid>
-
-        <!-- Live Health Pulse Strip -->
-        <Border Visibility="{Binding ShowPulseStrip, Converter={StaticResource BoolToVis}}"
-                Style="{StaticResource CardBorder}"
-                Padding="16,11"
-                Margin="0,0,0,14">
-          <Grid>
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="*" />
-              <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-
-            <StackPanel Grid.Column="0" Margin="0,0,20,0">
-              <TextBlock Text="{Binding ProbeKindText}" Style="{StaticResource DimLabel}" />
-              <TextBlock Text="{Binding PulseRttText}" FontFamily="{StaticResource MonoFont}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource OkBrush}" />
-            </StackPanel>
-
-            <StackPanel Grid.Column="1" Margin="0,0,20,0">
-              <TextBlock Text="平均往返" Style="{StaticResource DimLabel}" />
-              <TextBlock Text="{Binding PulseAvgText}" FontFamily="{StaticResource MonoFont}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource InkBrush}" />
-            </StackPanel>
-
-            <StackPanel Grid.Column="2" Margin="0,0,20,0">
-              <TextBlock Text="抖动" Style="{StaticResource DimLabel}" />
-              <TextBlock Text="{Binding PulseJitterText}" FontFamily="{StaticResource MonoFont}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource InkBrush}" />
-            </StackPanel>
-
-            <StackPanel Grid.Column="3" Margin="0,0,20,0">
-              <TextBlock Text="探测丢失" Style="{StaticResource DimLabel}" />
-              <TextBlock Text="{Binding PulseLossText}" FontFamily="{StaticResource MonoFont}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource InkBrush}" />
-            </StackPanel>
-
-            <controls:LinkSparklineControl Grid.Column="4"
-                                           Points="{Binding PulsePoints}"
-                                           Height="34"
-                                           Margin="4,0,16,0"
-                                           VerticalAlignment="Center" />
-
-            <Border Grid.Column="5"
-                    Background="{DynamicResource PanelAltBrush}"
-                    CornerRadius="8"
-                    Padding="10,5"
-                    VerticalAlignment="Center">
-              <TextBlock Text="{Binding PulseLockNote}" FontSize="11.5" Foreground="{DynamicResource DimBrush}" />
-            </Border>
-          </Grid>
-        </Border>
-
-        <!-- Strategy Action Bar -->
-        <Grid Margin="0,0,0,12">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
-
-          <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-            <Button Content="{Binding StrategyButtonText}" Style="{StaticResource GhostButton}" Margin="0,0,8,0" Click="OnOpenSettingsClick" />
-            <Button Content="{Binding FavoriteButtonText}" Style="{StaticResource GhostButton}" Margin="0,0,8,0"
-                    Visibility="{Binding ShowFavoriteButton, Converter={StaticResource BoolToVis}}"
-                    Click="OnToggleFavoriteClick" />
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,8,0"
-                        Visibility="{Binding IsSplitActive, Converter={StaticResource BoolToVis}}">
-              <TextBlock Text="下载线路" Style="{StaticResource DimLabel}" VerticalAlignment="Center" Margin="0,0,6,0" />
-              <ComboBox x:Name="LiveDownloadCombo"
-                        Style="{StaticResource ModernComboBox}"
-                        Width="190"
-                        ItemsSource="{Binding AllNodeTags}"
-                        SelectionChanged="OnLiveDownloadSelectionChanged" />
-            </StackPanel>
-          </WrapPanel>
-
-          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-            <Button Content="{Binding SmartButtonText}" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0"
-                    Visibility="{Binding HasNodes, Converter={StaticResource BoolToVis}}"
-                    Click="OnOpenRecommendClick" />
-            <Button Content="加速记录" Style="{StaticResource GhostButton}"
-                    Visibility="{Binding HasSessions, Converter={StaticResource BoolToVis}}"
-                    Click="OnOpenReportsClick" />
-          </StackPanel>
-        </Grid>
-
-        <!-- Node List Panel -->
-        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
-          <StackPanel>
-            <!-- Panel Toolbar -->
-            <Grid Margin="0,0,0,12">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
-
-              <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="{Binding NodeListTitle}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
-                <TextBlock Text="{Binding NodeCountText}" Style="{StaticResource DimLabel}" VerticalAlignment="Center" Margin="8,1,12,0" />
-                <Button Content="{Binding ExpandButtonText}"
-                        Style="{StaticResource PillButton}"
-                        Visibility="{Binding ShowExpandButton, Converter={StaticResource BoolToVis}}"
-                        Click="OnToggleExpandClick" />
-              </StackPanel>
-
-              <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBox Width="170"
-                         Margin="0,0,10,0"
-                         Style="{StaticResource ModernTextBox}"
-                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                         ToolTip="按名称、地区或协议过滤线路"
-                         Visibility="{Binding Expanded, Converter={StaticResource BoolToVis}}" />
-
-                <Button Content="下载"
-                        Style="{StaticResource SceneTabButton}"
-                        Tag="{Binding IsDownloadScene, Converter={StaticResource BoolToActiveTag}}"
-                        Margin="0,0,6,0"
-                        Click="OnSceneDownloadClick" />
-                <Button Content="联机"
-                        Style="{StaticResource SceneTabButton}"
-                        Tag="{Binding IsGameScene, Converter={StaticResource BoolToActiveTag}}"
-                        Margin="0,0,8,0"
-                        Click="OnSceneGameClick" />
-
-                <Button Content="{Binding BatchButtonText}"
-                        Style="{StaticResource PillButton}"
-                        Visibility="{Binding ShowBatchButton, Converter={StaticResource BoolToVis}}"
-                        Click="OnBatchMeasureClick" />
-              </StackPanel>
-            </Grid>
-
-            <!-- Column Headers -->
-            <Grid Margin="10,0,10,8" Visibility="{Binding HasVisibleNodes, Converter={StaticResource BoolToVis}}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2.5*" />
-                <ColumnDefinition Width="0.9*" />
-                <ColumnDefinition Width="1*" />
-                <ColumnDefinition Width="1*" />
-                <ColumnDefinition Width="1*" />
-                <ColumnDefinition Width="90" />
-              </Grid.ColumnDefinitions>
-
-              <Button Grid.Column="0" Content="线路名称" Style="{StaticResource ColumnHeaderButton}" Click="OnSortDefaultClick" />
-              <TextBlock Grid.Column="1" Text="{Binding MetaColumnHeader}" Style="{StaticResource DimLabel}" VerticalAlignment="Center" />
-              <Button Grid.Column="2" Content="{Binding QualityColumnHeader}" Style="{StaticResource ColumnHeaderButton}" Click="OnSortQualityClick" />
-              <Button Grid.Column="3" Content="{Binding DelayColumnHeader}" Style="{StaticResource ColumnHeaderButton}" Click="OnSortDelayClick" />
-              <TextBlock Grid.Column="4" Text="用途" Style="{StaticResource DimLabel}" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="5" Text="操作" Style="{StaticResource DimLabel}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-            </Grid>
-
-            <!-- Node Rows -->
-            <ItemsControl ItemsSource="{Binding VisibleNodes}" Visibility="{Binding HasVisibleNodes, Converter={StaticResource BoolToVis}}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <Border Background="{Binding IsSelected, Converter={StaticResource NodeBgBrush}}"
-                          BorderBrush="{Binding IsSelected, Converter={StaticResource NodeBorderBrush}}"
-                          BorderThickness="1"
-                          CornerRadius="11"
-                          Padding="10,9"
-                          Margin="0,0,0,7">
-                    <Grid>
-                      <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2.5*" />
-                        <ColumnDefinition Width="0.9*" />
-                        <ColumnDefinition Width="1*" />
-                        <ColumnDefinition Width="1*" />
-                        <ColumnDefinition Width="1*" />
-                        <ColumnDefinition Width="90" />
-                      </Grid.ColumnDefinitions>
-
-                      <!-- Region Pill + Display Name -->
-                      <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border Background="{DynamicResource PanelBrush}"
-                                BorderBrush="{DynamicResource LineBrush}"
-                                BorderThickness="1"
-                                CornerRadius="6"
-                                Padding="6,2"
-                                Margin="0,0,8,0"
-                                MinWidth="32">
-                          <TextBlock Text="{Binding RegionCode}"
-                                     FontFamily="{StaticResource MonoFont}"
-                                     FontSize="11"
-                                     FontWeight="Bold"
-                                     HorizontalAlignment="Center"
-                                     Foreground="{DynamicResource AccentBrush}" />
-                        </Border>
-                        <TextBlock Text="{Binding DisplayName}"
-                                   FontSize="13"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource InkBrush}"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" />
-                      </StackPanel>
-
-                      <TextBlock Grid.Column="1" Text="{Binding MetaText}" Style="{StaticResource DimLabel}" VerticalAlignment="Center" />
-                      <TextBlock Grid.Column="2" Text="{Binding MetricText}" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" />
-
-                      <Button Grid.Column="3"
-                              Content="{Binding DelayText}"
-                              Style="{StaticResource ColumnHeaderButton}"
-                              Foreground="{Binding DelayState, Converter={StaticResource DelayBrush}}"
-                              FontFamily="{StaticResource MonoFont}"
-                              FontSize="12.5"
-                              Tag="{Binding Tag}"
-                              Click="OnTestSingleNodeClick" />
-
-                      <TextBlock Grid.Column="4" Text="{Binding UsageText}" Style="{StaticResource DimLabel}" VerticalAlignment="Center" />
-
-                      <Button Grid.Column="5"
-                              Content="{Binding ActionText}"
-                              Style="{StaticResource PillButton}"
-                              HorizontalAlignment="Right"
-                              MinWidth="70"
-                              Tag="{Binding Tag}"
-                              IsEnabled="{Binding IsSelected, Converter={StaticResource InverseBool}}"
-                              Click="OnSelectNodeClick" />
-                    </Grid>
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-
-            <!-- Empty State -->
-            <Border Visibility="{Binding ShowEmptyNodes, Converter={StaticResource BoolToVis}}"
-                    Background="{DynamicResource PanelAltBrush}"
-                    CornerRadius="10"
-                    Padding="18,22">
-              <TextBlock Text="{Binding EmptyNodesText}"
-                         Style="{StaticResource DimLabel}"
-                         HorizontalAlignment="Center"
-                         TextWrapping="Wrap" />
-            </Border>
-          </StackPanel>
-        </Border>
-
-        <!-- Footer -->
-        <DockPanel LastChildFill="True">
-          <Button DockPanel.Dock="Right" Content="管理订阅 ›" Style="{StaticResource PillButton}" Click="OnOpenSettingsClick" />
-          <TextBlock Text="{Binding FooterHintText}" Style="{StaticResource DimLabel}" VerticalAlignment="Center" TextWrapping="Wrap" />
-        </DockPanel>
-      </StackPanel>
-    </ScrollViewer>
-
-    <!-- Floating Toast Notification -->
-    <Border Grid.Row="1"
-            Visibility="{Binding HasToast, Converter={StaticResource BoolToVis}}"
-            HorizontalAlignment="Center"
-            VerticalAlignment="Bottom"
-            Margin="0,0,0,22"
-            Background="{DynamicResource PanelBrush}"
-            BorderBrush="{DynamicResource AccentBrush}"
-            BorderThickness="1"
-            CornerRadius="12"
-            Padding="16,9"
-            IsHitTestVisible="False">
-      <TextBlock Text="{Binding ToastText}"
-                 FontSize="13"
-                 FontWeight="Medium"
-                 Foreground="{DynamicResource InkBrush}" />
-    </Border>
-  </Grid>
+      <!-- Floating Toast Notification -->
+      <Border Grid.Row="1"
+              Visibility="{Binding HasToast, Converter={StaticResource BoolToVis}}"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Bottom"
+              Margin="0,0,0,22"
+              Background="{DynamicResource PanelBrush}"
+              BorderBrush="{DynamicResource AccentBrush}"
+              BorderThickness="1"
+              CornerRadius="12"
+              Padding="16,9"
+              IsHitTestVisible="False">
+        <TextBlock Text="{Binding ToastText}"
+                   FontSize="13"
+                   FontWeight="Medium"
+                   Foreground="{DynamicResource InkBrush}" />
+      </Border>
+    </Grid>
+  </Border>
 </Window>

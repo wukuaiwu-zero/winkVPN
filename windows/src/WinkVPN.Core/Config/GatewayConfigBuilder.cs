@@ -225,11 +225,12 @@ public static class GatewayConfigBuilder
         {
             if (opts.EnableTun && split && opts.ScenePreset != "p2p_strict")
             {
+                var consoleIp = TryParseIPv4(opts.ConsoleIp, out var parsedIp) ? parsedIp.ToString() : opts.ConsoleIp.Trim();
                 routeRules.Add(new JsonObject
                 {
                     ["inbound"] = "tun-in",
                     ["network"] = "udp",
-                    ["source_ip_cidr"] = new JsonArray($"{opts.ConsoleIp}/32"),
+                    ["source_ip_cidr"] = new JsonArray($"{consoleIp}/32"),
                     ["outbound"] = "proxy",
                 });
             }

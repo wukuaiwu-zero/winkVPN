@@ -227,11 +227,16 @@ public static class SubParser
         return dst;
     }
 
+    private static readonly HashSet<string> ReservedTags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "proxy", "direct", "download_proxy", "block", "dns-out",
+    };
+
     private static bool TryDecodeBase64Flexible(string s, out byte[] decoded)
     {
         decoded = [];
         if (string.IsNullOrWhiteSpace(s)) return false;
-        s = s.Replace("\r", "").Replace("\n", "").Trim();
+        s = s.Replace("\r", "").Replace("\n", "").Replace('-', '+').Replace('_', '/').Trim();
         var mod = s.Length % 4;
         if (mod > 0) s = s.PadRight(s.Length + (4 - mod), '=');
         try
@@ -317,8 +322,8 @@ public static class SubParser
                 var pw = StrVal(Get(p, "password"));
                 if (string.IsNullOrEmpty(pw)) pw = StrVal(Get(p, "auth"));
                 ob["password"] = pw;
-                if (IntVal(Get(p, "up")) is > 0 and var up) ob["up_mbps"] = up;
-                if (IntVal(Get(p, "down")) is > 0 and var down) ob["down_mbps"] = down;
+                if (BandwidthMbpsVal(Get(p, "up")) is > 0 and var up) ob["up_mbps"] = up;
+                if (BandwidthMbpsVal(Get(p, "down")) is > 0 and var down) ob["down_mbps"] = down;
                 var obfs = StrVal(Get(p, "obfs"));
                 if (!string.IsNullOrEmpty(obfs))
                 {
@@ -475,13 +480,36 @@ public static class SubParser
 
     private static string EnsureUniqueTag(string tag, Dictionary<string, int> seen)
     {
-        if (seen.TryGetValue(tag, out var count))
+        var baseTag = ReservedTags.Contains(tag) ? $"{tag}-node" : tag;
+        if (!seen.ContainsKey(baseTag))
         {
-            seen[tag] = count + 1;
-            return $"{tag} #{count + 1}";
+            seen[baseTag] = 1;
+            return baseTag;
         }
-        seen[tag] = 1;
-        return tag;
+
+        var count = seen[baseTag];
+        while (true)
+        {
+            count++;
+            var candidate = $"{baseTag} #{count}";
+            if (!seen.ContainsKey(candidate))
+            {
+                seen[baseTag] = count;
+                seen[candidate] = 1;
+                return candidate;
+            }
+        }
+    }
+
+    private static int BandwidthMbpsVal(object? v)
+    {
+        if (v is null) return 0;
+        var direct = IntVal(v);
+        if (direct > 0) return direct;
+        var s = StrVal(v);
+        var i = 0;
+        while (i < s.Length && char.IsDigit(s[i])) i++;
+        return i > 0 && int.TryParse(s[..i], out var n) ? n : 0;
     }
 
     private static object? Get(Dictionary<string, object?> d, string key) =>

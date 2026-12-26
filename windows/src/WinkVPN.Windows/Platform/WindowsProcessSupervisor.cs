@@ -35,7 +35,13 @@ public sealed class WindowsProcessSupervisor : IProcessSupervisor
             throw new InvalidOperationException($"无法托管 sing-box 进程 (err={Marshal.GetLastWin32Error()})");
         }
 
-        return () => NativeMethods.CloseHandle(job);
+        // Guard CloseHandle with Interlocked.Exchange so the release callback is strictly idempotent.
+        var handle = job;
+        return () =>
+        {
+            var h = Interlocked.Exchange(ref handle, IntPtr.Zero);
+            if (h != IntPtr.Zero) NativeMethods.CloseHandle(h);
+        };
     }
 
     public bool TryGracefulInterrupt(Process process)
@@ -46,16 +52,29 @@ public sealed class WindowsProcessSupervisor : IProcessSupervisor
             {
                 if (process.HasExited) return true;
                 var pid = (uint)process.Id;
-                var attached = NativeMethods.AttachConsole(pid);
-                if (!attached && Marshal.GetLastWin32Error() != NativeMethods.ERROR_ACCESS_DENIED)
+                // Only signal if we successfully attach exclusively to the child's console;
+                // never send Ctrl events into an inherited parent console (ERROR_ACCESS_DENIED).
+                if (!NativeMethods.AttachConsole(pid))
                     return false;
                 try
                 {
-                    return NativeMethods.GenerateConsoleCtrlEvent(NativeMethods.CTRL_BREAK_EVENT, pid);
+                    // Ignore CTRL+C in our own process while broadcasting CTRL_C_EVENT to sing-box's console.
+                    NativeMethods.SetConsoleCtrlHandler(IntPtr.Zero, true);
+                    try
+                    {
+                        return NativeMethods.GenerateConsoleCtrlEvent(NativeMethods.CTRL_C_EVENT, 0);
+                    }
+                    finally
+                    {
+                        NativeMethods.FreeConsole();
+                        NativeMethods.SetConsoleCtrlHandler(IntPtr.Zero, false);
+                    }
                 }
-                finally
+                catch
                 {
-                    if (attached) NativeMethods.FreeConsole();
+                    try { NativeMethods.FreeConsole(); } catch { }
+                    try { NativeMethods.SetConsoleCtrlHandler(IntPtr.Zero, false); } catch { }
+                    return false;
                 }
             }
             catch

@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using WinkVPN.Core.Models;
 using WinkVPN.Core.Server;
+using WinkVPN.Windows.Controls;
 using WinkVPN.Windows.ViewModels;
 using Button = System.Windows.Controls.Button;
 using CheckBox = System.Windows.Controls.CheckBox;
@@ -21,6 +22,7 @@ public sealed class SettingsDialog : DialogWindow
     private readonly Button _importSubBtn;
     private readonly ComboBox _modeBox;
     private readonly TextBox _ipBox;
+    private readonly Button _scanBtn;
     private readonly StackPanel _devicesPanel;
     private readonly ComboBox _gameBox;
     private readonly StackPanel _routingPanel;
@@ -30,12 +32,17 @@ public sealed class SettingsDialog : DialogWindow
     private readonly CheckBox _failoverCheck;
     private readonly TextBlock _gameTipText;
     private readonly TextBlock _modeTipText;
+    private readonly Button _saveGwBtn;
     private readonly CheckBox _onConnectCheck;
     private readonly CheckBox _stopIdleCheck;
+    private readonly Button _saveAutoBtn;
     private readonly CheckBox _autoStartCheck;
 
-    private string _boundMac = "";
-    private string _boundIp = "";
+    private readonly string _initialIp;
+    private readonly string _initialMac;
+    private string _pickedIp = "";
+    private string _pickedMac = "";
+    private bool _pickedDevice;
 
     private sealed record ChoiceItem(string Key, string Label)
     {
@@ -43,13 +50,14 @@ public sealed class SettingsDialog : DialogWindow
     }
 
     public SettingsDialog(MainViewModel vm, Action openLogs, Action requestExit, bool focusIp = false)
-        : base("设置", $"v{vm.AppVersion}", width: 580, maxHeight: 740)
+        : base("设置", $"v{vm.AppVersion}", width: 580, maxHeight: 740, toastSource: vm)
     {
         _vm = vm;
         var st = vm.Status;
-        var settings = vm.Controller.Store.Get();
-        _boundMac = settings.ConsoleMac ?? "";
-        _boundIp = settings.CustomSwitchIp ?? "";
+        var settings = vm.Controller.Store.GetSnapshot().Settings;
+        _initialIp = settings.CustomSwitchIp ?? "";
+        _initialMac = settings.ConsoleMac ?? "";
+        var editable = !st.Running;
 
         // 1. Subscription
         BodyPanel.Children.Add(MakeSectionHeader("订阅管理", topMargin: 0));
@@ -63,20 +71,22 @@ public sealed class SettingsDialog : DialogWindow
 
         _subUrlBox = new PasswordBox
         {
+            IsEnabled = editable,
             ToolTip = "粘贴 Clash / Mihomo YAML 或 sing-box JSON 订阅链接；留空点击将刷新已保存的订阅",
         };
         _subUrlBox.SetResourceReference(StyleProperty, "ModernPasswordBox");
+        PlaceholderHelper.SetPlaceholder(_subUrlBox, st.HasSubscription ? "留空刷新已保存订阅，或粘贴新链接" : "粘贴 Clash 或 sing-box 订阅链接");
         subRow.Children.Add(_subUrlBox);
 
         _importSubBtn = MakeButton(st.HasSubscription ? "导入 / 刷新" : "导入订阅", "PrimaryButton", leftMargin: 8);
-        _importSubBtn.IsEnabled = !st.Running;
+        _importSubBtn.IsEnabled = editable;
         _importSubBtn.Click += async (_, _) => await OnImportSubAsync();
         Grid.SetColumn(_importSubBtn, 1);
         subRow.Children.Add(_importSubBtn);
 
         subCard.Children.Add(subRow);
-        if (st.Running)
-            subCard.Children.Add(MakeHint("运行期间请先停止加速再更新订阅或修改主机 IP。", topMargin: 6, bottomMargin: 0));
+        if (!editable)
+            subCard.Children.Add(MakeHint("加速运行期间暂不允许修改订阅与网关配置，请先停止加速后再调整。", topMargin: 6, bottomMargin: 0));
         BodyPanel.Children.Add(MakeCard(subCard));
 
         // 2. Gateway settings
@@ -88,7 +98,7 @@ public sealed class SettingsDialog : DialogWindow
             new ChoiceItem(WinkModes.DownloadProxy, "轻量下载 · HTTP 代理"),
             new ChoiceItem(WinkModes.GlobalRule, "全局分流（含电脑）"),
         ], st.Mode);
-        _modeBox.IsEnabled = !st.Running;
+        _modeBox.IsEnabled = editable;
         _modeBox.SelectionChanged += (_, _) => UpdateDynamicTips();
         gwCard.Children.Add(MakeLabeledRow("接入模式", _modeBox));
 
@@ -96,20 +106,16 @@ public sealed class SettingsDialog : DialogWindow
         ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        _ipBox = new TextBox { Text = st.CustomSwitchIp ?? "", IsEnabled = !st.Running };
+        _ipBox = new TextBox { Text = _initialIp, IsEnabled = editable };
         _ipBox.SetResourceReference(StyleProperty, "ModernTextBox");
-        _ipBox.TextChanged += (_, _) =>
-        {
-            if (!string.Equals(_ipBox.Text.Trim(), _boundIp, StringComparison.Ordinal))
-                _boundMac = "";
-        };
+        PlaceholderHelper.SetPlaceholder(_ipBox, string.IsNullOrEmpty(st.Net.SuggestedNsIp) ? "例如 192.168.1.210" : $"留空使用建议值 {st.Net.SuggestedNsIp}");
         ipRow.Children.Add(_ipBox);
 
-        var scanBtn = MakeButton("查找局域网设备", "GhostButton", leftMargin: 8);
-        scanBtn.IsEnabled = !st.Running;
-        scanBtn.Click += (_, _) => OnDiscoverDevices();
-        Grid.SetColumn(scanBtn, 1);
-        ipRow.Children.Add(scanBtn);
+        _scanBtn = MakeButton("查找局域网设备", "GhostButton", leftMargin: 8);
+        _scanBtn.IsEnabled = editable;
+        _scanBtn.Click += async (_, _) => await OnDiscoverDevicesAsync();
+        Grid.SetColumn(_scanBtn, 1);
+        ipRow.Children.Add(_scanBtn);
         gwCard.Children.Add(MakeLabeledRow("主机 IPv4", ipRow));
 
         _devicesPanel = new StackPanel { Margin = new Thickness(120, 0, 0, 8), Visibility = Visibility.Collapsed };
@@ -117,12 +123,14 @@ public sealed class SettingsDialog : DialogWindow
 
         var gameItems = MainViewModel.GamePresets.Select(kv => new ChoiceItem(kv.Key, kv.Value.Label)).ToList();
         _gameBox = MakeCombo(gameItems, st.Game ?? "");
+        _gameBox.IsEnabled = editable;
         _gameBox.SelectionChanged += (_, _) => OnGameChanged();
         gwCard.Children.Add(MakeLabeledRow("使用场景", _gameBox));
 
         _routingPanel = new StackPanel();
         var presetItems = MainViewModel.PresetLabels.Select(kv => new ChoiceItem(kv.Key, kv.Value)).ToList();
         _presetBox = MakeCombo(presetItems, string.IsNullOrEmpty(st.ScenePreset) ? "balanced" : st.ScenePreset);
+        _presetBox.IsEnabled = editable;
         _presetBox.SelectionChanged += (_, _) => UpdateDynamicTips();
         _routingPanel.Children.Add(MakeLabeledRow("分流策略", _presetBox));
 
@@ -130,6 +138,7 @@ public sealed class SettingsDialog : DialogWindow
         {
             Content = "下载与联机分流（任天堂内容域名走独立下载线路）",
             IsChecked = st.SplitDownload,
+            IsEnabled = editable,
             Margin = new Thickness(120, 2, 0, 8),
         };
         _splitCheck.SetResourceReference(StyleProperty, "ModernCheckBox");
@@ -137,7 +146,7 @@ public sealed class SettingsDialog : DialogWindow
         _splitCheck.Unchecked += (_, _) => UpdateDynamicTips();
         _routingPanel.Children.Add(_splitCheck);
 
-        _downloadTagBox = new ComboBox { IsEnabled = !st.Running };
+        _downloadTagBox = new ComboBox { IsEnabled = editable };
         _downloadTagBox.SetResourceReference(StyleProperty, "ModernComboBox");
         foreach (var n in st.Nodes) _downloadTagBox.Items.Add(n.Tag);
         if (!string.IsNullOrEmpty(st.DownloadTag) && _downloadTagBox.Items.Contains(st.DownloadTag))
@@ -150,6 +159,7 @@ public sealed class SettingsDialog : DialogWindow
         {
             Content = "异常时自动切换同地区稳定备选",
             IsChecked = st.AutoFailover,
+            IsEnabled = editable,
             Margin = new Thickness(120, 2, 0, 4),
         };
         _failoverCheck.SetResourceReference(StyleProperty, "ModernCheckBox");
@@ -162,10 +172,11 @@ public sealed class SettingsDialog : DialogWindow
         gwCard.Children.Add(_gameTipText);
         gwCard.Children.Add(_modeTipText);
 
-        var saveGwBtn = MakeButton("保存网关设置", "PrimaryButton");
-        saveGwBtn.HorizontalAlignment = HorizontalAlignment.Right;
-        saveGwBtn.Click += async (_, _) => await OnSaveGatewayAsync();
-        gwCard.Children.Add(saveGwBtn);
+        _saveGwBtn = MakeButton("保存网关设置", "PrimaryButton");
+        _saveGwBtn.HorizontalAlignment = HorizontalAlignment.Right;
+        _saveGwBtn.IsEnabled = editable;
+        _saveGwBtn.Click += async (_, _) => await OnSaveGatewayAsync();
+        gwCard.Children.Add(_saveGwBtn);
         BodyPanel.Children.Add(MakeCard(gwCard));
 
         // 3. Automation
@@ -189,10 +200,10 @@ public sealed class SettingsDialog : DialogWindow
         _stopIdleCheck.SetResourceReference(StyleProperty, "ModernCheckBox");
         autoCard.Children.Add(_stopIdleCheck);
 
-        var saveAutoBtn = MakeButton("保存自动化设置", "GhostButton");
-        saveAutoBtn.HorizontalAlignment = HorizontalAlignment.Right;
-        saveAutoBtn.Click += async (_, _) => await OnSaveAutomationAsync();
-        autoCard.Children.Add(saveAutoBtn);
+        _saveAutoBtn = MakeButton("保存自动化设置", "GhostButton");
+        _saveAutoBtn.HorizontalAlignment = HorizontalAlignment.Right;
+        _saveAutoBtn.Click += async (_, _) => await OnSaveAutomationAsync();
+        autoCard.Children.Add(_saveAutoBtn);
         BodyPanel.Children.Add(MakeCard(autoCard));
 
         // 4. Windows System
@@ -205,7 +216,7 @@ public sealed class SettingsDialog : DialogWindow
             Margin = new Thickness(0, 0, 0, 12),
         };
         _autoStartCheck.SetResourceReference(StyleProperty, "ModernCheckBox");
-        _autoStartCheck.Click += (_, _) => OnToggleAutoStart();
+        _autoStartCheck.Click += async (_, _) => await OnToggleAutoStartAsync();
         sysCard.Children.Add(_autoStartCheck);
 
         var sysButtons = new WrapPanel { Orientation = Orientation.Horizontal };
@@ -297,7 +308,7 @@ public sealed class SettingsDialog : DialogWindow
         var isDownload = mode == WinkModes.DownloadProxy;
 
         _routingPanel.Visibility = isDownload ? Visibility.Collapsed : Visibility.Visible;
-        _downloadTagBox.IsEnabled = !isDownload && _splitCheck.IsChecked == true && preset != "global";
+        _downloadTagBox.IsEnabled = !_vm.IsBoosting && !isDownload && _splitCheck.IsChecked == true && preset != "global";
 
         _gameTipText.Text = MainViewModel.GamePresets.TryGetValue(game, out var g) ? $"场景说明：{g.Tip}" : "";
         _modeTipText.Text = mode switch
@@ -311,6 +322,7 @@ public sealed class SettingsDialog : DialogWindow
     private async Task OnImportSubAsync()
     {
         _importSubBtn.IsEnabled = false;
+        _subUrlBox.IsEnabled = false;
         _importSubBtn.Content = "导入中…";
         try
         {
@@ -326,7 +338,7 @@ public sealed class SettingsDialog : DialogWindow
             else if (_downloadTagBox.Items.Count > 0)
                 _downloadTagBox.SelectedIndex = 0;
 
-            _vm.RefreshStatus();
+            _vm.ApplyStatus(updated);
             _vm.ShowToast($"订阅导入成功，共 {updated.Nodes.Count} 条线路");
         }
         catch (Exception ex)
@@ -337,16 +349,21 @@ public sealed class SettingsDialog : DialogWindow
         {
             _importSubBtn.Content = "导入 / 刷新";
             _importSubBtn.IsEnabled = !_vm.IsBoosting;
+            _subUrlBox.IsEnabled = !_vm.IsBoosting;
         }
     }
 
-    private void OnDiscoverDevices()
+    private async Task OnDiscoverDevicesAsync()
     {
+        _scanBtn.IsEnabled = false;
+        _scanBtn.Content = "扫描中…";
         _devicesPanel.Children.Clear();
         _devicesPanel.Visibility = Visibility.Visible;
+        _devicesPanel.Children.Add(MakeHint("正在读取局域网邻居缓存…", topMargin: 2));
         try
         {
-            var devices = _vm.Controller.GetLanDevices();
+            var devices = await Task.Run(() => _vm.Controller.GetLanDevices());
+            _devicesPanel.Children.Clear();
             if (devices.Count == 0)
             {
                 _devicesPanel.Children.Add(MakeHint("未在当前网卡邻居缓存中发现其他设备，请在 Switch 上点一次「测试连接」后重试，或直接手动输入 IP。", topMargin: 2));
@@ -367,8 +384,9 @@ public sealed class SettingsDialog : DialogWindow
                 btn.Margin = new Thickness(0, 0, 0, 5);
                 btn.Click += (_, _) =>
                 {
-                    _boundIp = dev.Ip;
-                    _boundMac = dev.Mac;
+                    _pickedIp = dev.Ip;
+                    _pickedMac = dev.Mac;
+                    _pickedDevice = true;
                     _ipBox.Text = dev.Ip;
                     _vm.ShowToast($"已选中 {dev.Ip} ({dev.Mac})，请点击「保存网关设置」生效");
                 };
@@ -377,35 +395,50 @@ public sealed class SettingsDialog : DialogWindow
         }
         catch (Exception ex)
         {
+            _devicesPanel.Children.Clear();
             _devicesPanel.Children.Add(MakeHint(ex.Message, topMargin: 2));
+        }
+        finally
+        {
+            _scanBtn.Content = "查找局域网设备";
+            _scanBtn.IsEnabled = !_vm.IsBoosting;
         }
     }
 
     private async Task OnSaveGatewayAsync()
     {
-        var mode = (_modeBox.SelectedItem as ChoiceItem)?.Key ?? WinkModes.ConsoleOnly;
-        var game = (_gameBox.SelectedItem as ChoiceItem)?.Key ?? "";
-        var preset = (_presetBox.SelectedItem as ChoiceItem)?.Key ?? "balanced";
-        var ipText = _ipBox.Text.Trim();
-        var req = new SettingsUpdateRequest
-        {
-            Mode = _vm.IsBoosting ? null : mode,
-            HasCustomSwitchIp = !_vm.IsBoosting,
-            CustomSwitchIp = ipText,
-            ConsoleMac = !_vm.IsBoosting ? (string.Equals(ipText, _boundIp, StringComparison.Ordinal) ? _boundMac : "") : null,
-            HasGame = true,
-            Game = game,
-            ScenePreset = preset,
-            SplitDownload = _splitCheck.IsChecked == true,
-            HasDownloadTag = true,
-            DownloadTag = _downloadTagBox.SelectedItem as string ?? "",
-            AutoFailover = _failoverCheck.IsChecked == true,
-        };
-
+        _saveGwBtn.IsEnabled = false;
         try
         {
-            await _vm.Controller.UpdateSettingsAsync(req, isLocal: true);
-            _vm.RefreshStatus();
+            var mode = (_modeBox.SelectedItem as ChoiceItem)?.Key ?? WinkModes.ConsoleOnly;
+            var game = (_gameBox.SelectedItem as ChoiceItem)?.Key ?? "";
+            var preset = (_presetBox.SelectedItem as ChoiceItem)?.Key ?? "balanced";
+            var ipText = _ipBox.Text.Trim();
+
+            // Only re-verify IP / MAC when the user actually changed the IP or picked a device
+            // (avoids 409 failures when editing mode/preset/game while a bound Switch is asleep).
+            var ipChanged = !string.Equals(ipText, _initialIp, StringComparison.Ordinal);
+            var pickedMatch = _pickedDevice && string.Equals(ipText, _pickedIp, StringComparison.Ordinal);
+            var macChanged = pickedMatch && !string.Equals(_pickedMac, _initialMac, StringComparison.OrdinalIgnoreCase);
+            var updateConsoleIdentity = !_vm.IsBoosting && (ipChanged || macChanged);
+
+            var req = new SettingsUpdateRequest
+            {
+                Mode = _vm.IsBoosting ? null : mode,
+                HasCustomSwitchIp = updateConsoleIdentity,
+                CustomSwitchIp = updateConsoleIdentity ? ipText : null,
+                ConsoleMac = updateConsoleIdentity ? (pickedMatch ? _pickedMac : "") : null,
+                HasGame = true,
+                Game = game,
+                ScenePreset = preset,
+                SplitDownload = _splitCheck.IsChecked == true,
+                HasDownloadTag = true,
+                DownloadTag = _downloadTagBox.SelectedItem as string ?? "",
+                AutoFailover = _failoverCheck.IsChecked == true,
+            };
+
+            var updated = await _vm.Controller.UpdateSettingsAsync(req, isLocal: true);
+            _vm.ApplyStatus(updated);
             _vm.ShowToast("网关与分流设置已保存");
             Close();
         }
@@ -413,39 +446,53 @@ public sealed class SettingsDialog : DialogWindow
         {
             _vm.ShowToast(ex.Message);
         }
+        finally
+        {
+            _saveGwBtn.IsEnabled = !_vm.IsBoosting;
+        }
     }
 
     private async Task OnSaveAutomationAsync()
     {
+        _saveAutoBtn.IsEnabled = false;
         try
         {
-            await _vm.Controller.ConfigureAutomationAsync(new AutomationSettings
+            var updated = await _vm.Controller.ConfigureAutomationAsync(new AutomationSettings
             {
                 OnConnect = _onConnectCheck.IsChecked == true,
                 StopIdle = _stopIdleCheck.IsChecked == true,
             }, isLocal: true);
-            _vm.RefreshStatus();
+            _vm.ApplyStatus(updated);
             _vm.ShowToast("自动化设置已保存");
         }
         catch (Exception ex)
         {
             _vm.ShowToast(ex.Message);
         }
+        finally
+        {
+            _saveAutoBtn.IsEnabled = true;
+        }
     }
 
-    private void OnToggleAutoStart()
+    private async Task OnToggleAutoStartAsync()
     {
         var desired = _autoStartCheck.IsChecked == true;
+        _autoStartCheck.IsEnabled = false;
         try
         {
-            _vm.Controller.SetAutoStart(desired);
-            _vm.RefreshStatus();
+            var updated = await Task.Run(() => _vm.Controller.SetAutoStart(desired));
+            _vm.ApplyStatus(updated);
             _vm.ShowToast(desired ? "已开启开机静默自启" : "已关闭开机自启");
         }
         catch (Exception ex)
         {
             _autoStartCheck.IsChecked = !desired;
             _vm.ShowToast(ex.Message);
+        }
+        finally
+        {
+            _autoStartCheck.IsEnabled = true;
         }
     }
 }

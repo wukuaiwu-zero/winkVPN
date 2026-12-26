@@ -39,6 +39,7 @@ public static class StunPacket
         mappedAddr = "";
         if (pkt.Length < 20) return false;
         if (BinaryPrimitives.ReadUInt16BigEndian(pkt[..2]) != BindingResponse) return false;
+        if (BinaryPrimitives.ReadUInt32BigEndian(pkt.Slice(4, 4)) != MagicCookie) return false;
         var msgLen = BinaryPrimitives.ReadUInt16BigEndian(pkt.Slice(2, 2));
         if (20 + msgLen > pkt.Length) return false;
         if (!pkt.Slice(8, 12).SequenceEqual(expectedTxId[..12])) return false;
@@ -118,6 +119,12 @@ public static class StunProber
         "stun.nextcloud.com:443",
     ];
 
+    public static byte[] WrapSocks5Udp(string host, int port, byte[] payload) =>
+        Socks5UdpAssoc.WrapSocks5Udp(host, port, payload);
+
+    public static bool TryUnwrapSocks5Udp(ReadOnlySpan<byte> pkt, out ReadOnlySpan<byte> payload) =>
+        Socks5UdpAssoc.TryUnwrapSocks5Udp(pkt, out payload);
+
     public static async Task<long> QuickRttAsync(string socksHost, int socksPort, string server, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -188,9 +195,9 @@ public static class StunProber
             };
         }
 
-        var avgRtt = results.Count >= 2
+        var avgRtt = Math.Max(1L, results.Count >= 2
             ? ((long)results[0].Rtt.TotalMilliseconds + (long)results[1].Rtt.TotalMilliseconds) / 2
-            : (long)results[0].Rtt.TotalMilliseconds;
+            : (long)results[0].Rtt.TotalMilliseconds);
 
         if (results.Count == 1)
         {
@@ -338,7 +345,9 @@ public static class StunProber
                     relayIp = IPAddress.TryParse(socksHost, out var parsed) ? parsed : IPAddress.Loopback;
                 }
 
-                var bindIp = IPAddress.IsLoopback(relayIp) ? IPAddress.Loopback : IPAddress.Any;
+                var bindIp = relayIp.AddressFamily == AddressFamily.InterNetworkV6
+                    ? (IPAddress.IsLoopback(relayIp) ? IPAddress.IPv6Loopback : IPAddress.IPv6Any)
+                    : (IPAddress.IsLoopback(relayIp) ? IPAddress.Loopback : IPAddress.Any);
                 var udp = new UdpClient(new IPEndPoint(bindIp, 0));
                 return new Socks5UdpAssoc(tcp, udp, new IPEndPoint(relayIp, relayPort));
             }
@@ -402,6 +411,13 @@ public static class StunProber
                 header[3] = 0x01;
                 ip.GetAddressBytes().CopyTo(header, 4);
                 BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(8, 2), (ushort)port);
+            }
+            else if (ip is not null && ip.AddressFamily == AddressFamily.InterNetworkV6)
+            {
+                header = new byte[22];
+                header[3] = 0x04;
+                ip.GetAddressBytes().CopyTo(header, 4);
+                BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(20, 2), (ushort)port);
             }
             else
             {

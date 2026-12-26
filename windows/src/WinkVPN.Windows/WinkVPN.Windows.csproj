@@ -5,12 +5,14 @@
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
-    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <RootNamespace>WinkVPN.Windows</RootNamespace>
     <AssemblyName>WinkVPN</AssemblyName>
     <ApplicationIcon>Assets\winkvpn.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- WPF reads PerMonitorV2 DPI directly from app.manifest; suppress WinForms-only WFO0003 advisory -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
@@ -32,9 +34,15 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Resource Include="Assets\winkvpn.ico" />
     <EmbeddedResource Include="Assets\winkvpn.ico" LogicalName="WinkVPN.Assets.winkvpn.ico" />
     <EmbeddedResource Include="Assets\sing-box.exe.gz" Condition="Exists('Assets\sing-box.exe.gz')" LogicalName="WinkVPN.Assets.sing-box.exe.gz" />
     <EmbeddedResource Include="Assets\wintun.dll.gz" Condition="Exists('Assets\wintun.dll.gz')" LogicalName="WinkVPN.Assets.wintun.dll.gz" />
   </ItemGroup>
+
+  <Target Name="VerifyEmbeddedCoreAssets"
+          BeforeTargets="Publish"
+          Condition="'$(Configuration)' == 'Release' and '$(AllowMissingCoreAssets)' != 'true'">
+    <Error Condition="!Exists('Assets\sing-box.exe.gz') or !Exists('Assets\wintun.dll.gz')"
+           Text="Release publish requires Assets\sing-box.exe.gz and Assets\wintun.dll.gz (run ./windows/scripts/build-windows.sh or pass -p:AllowMissingCoreAssets=true)." />
+  </Target>
 </Project>

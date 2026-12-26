@@ -12,7 +12,7 @@ using WinkVPN.Core.Models;
 
 namespace WinkVPN.Windows.Platform;
 
-public sealed class WindowsGatewayManager : IGatewayManager
+public sealed class WindowsGatewayManager : IGatewayManager, IDisposable
 {
     private static readonly Lazy<bool> CachedIsAdmin = new(() =>
     {
@@ -52,6 +52,16 @@ public sealed class WindowsGatewayManager : IGatewayManager
     }
 
     private void OnNetworkChanged(object? sender, EventArgs e) => InvalidateLanCache();
+
+    public void Dispose()
+    {
+        try
+        {
+            NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+            NetworkChange.NetworkAvailabilityChanged -= OnNetworkChanged;
+        }
+        catch { }
+    }
 
     private void InvalidateLanCache()
     {
@@ -159,9 +169,9 @@ public sealed class WindowsGatewayManager : IGatewayManager
                 continue;
 
             var ipProps = nic.GetIPProperties();
-            var v4Props = ipProps.GetIPv4Properties();
-            if (v4Props is null) continue;
-            var ifIdx = v4Props.Index;
+            var ifIdxOpt = TryGetIPv4Index(nic);
+            if (ifIdxOpt is null) continue;
+            var ifIdx = ifIdxOpt.Value;
 
             foreach (var uni in ipProps.UnicastAddresses)
             {
@@ -221,15 +231,13 @@ public sealed class WindowsGatewayManager : IGatewayManager
             {
                 tunNic = candidate;
                 if (candidate.OperationalStatus == OperationalStatus.Up)
-                    tunIdx = candidate.GetIPProperties().GetIPv4Properties()?.Index ?? 0;
+                    tunIdx = TryGetIPv4Index(candidate) ?? 0;
             }
 
             if (lanNic is not null && (best <= 0 || bestNic is not null))
                 continue;
 
-            int? idx = null;
-            try { idx = candidate.GetIPProperties().GetIPv4Properties()?.Index; }
-            catch { }
+            var idx = TryGetIPv4Index(candidate);
             if (idx is null) continue;
 
             if (lanNic is null && idx.Value == info.InterfaceIndex) lanNic = candidate;
@@ -325,7 +333,7 @@ public sealed class WindowsGatewayManager : IGatewayManager
                 h.OwnTun = true;
                 continue;
             }
-            var idx = nic.GetIPProperties().GetIPv4Properties()?.Index ?? 0;
+            var idx = TryGetIPv4Index(nic) ?? 0;
             if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback || idx == info.InterfaceIndex)
                 continue;
             var lower = nic.Name.ToLowerInvariant();
@@ -456,7 +464,7 @@ public sealed class WindowsGatewayManager : IGatewayManager
                 await Task.Delay(250, ct).ConfigureAwait(false);
                 if (!isAlive()) throw new CoreExitedException();
 
-                var tunIdx = tun.GetIPProperties().GetIPv4Properties()?.Index ?? 0;
+                var tunIdx = TryGetIPv4Index(tun) ?? 0;
                 var routes = CaptureTunRoutes(tunIdx);
                 lock (_lock)
                 {
@@ -494,7 +502,7 @@ public sealed class WindowsGatewayManager : IGatewayManager
         if (_tunRoutes.Count > 0)
         {
             var tun = FindInterfaceByName("WinkTun");
-            var tunIdx = tun?.GetIPProperties().GetIPv4Properties()?.Index ?? 0;
+            var tunIdx = TryGetIPv4Index(tun) ?? 0;
             if (tun is not null && tunIdx == (int)_tunRoutes[0].InterfaceIndex)
             {
                 foreach (var route in _tunRoutes)
@@ -594,57 +602,90 @@ public sealed class WindowsGatewayManager : IGatewayManager
                 var ruleType = Type.GetTypeFromProgID("HNetCfg.FWRule")
                     ?? throw new InvalidOperationException("系统缺少 HNetCfg.FWRule COM 组件");
 
-                dynamic policy = Activator.CreateInstance(policyType)!;
-                dynamic rulesCol = policy.Rules;
+                dynamic? policy = null;
+                dynamic? rulesCol = null;
                 var missing = 0;
 
-                foreach (var spec in specs)
+                try
                 {
-                    var name = $"WinkVPN v3 {spec.Name} {spec.Port}";
-                    dynamic? existing = null;
-                    try { existing = rulesCol.Item(name); } catch { existing = null; }
+                    policy = Activator.CreateInstance(policyType)!;
+                    rulesCol = policy.Rules;
 
-                    if (existing is not null)
+                    foreach (var spec in specs)
                     {
-                        bool enabled = existing.Enabled;
-                        int action = existing.Action;
-                        int direction = existing.Direction;
-                        int protocol = existing.Protocol;
-                        string localPorts = existing.LocalPorts?.ToString() ?? "";
-                        string appName = existing.ApplicationName?.ToString() ?? "";
-                        int profiles = existing.Profiles;
-                        string remoteAddrs = existing.RemoteAddresses?.ToString() ?? "";
+                        var name = $"WinkVPN v3 {spec.Name} {spec.Port}";
+                        dynamic? existing = null;
+                        try { existing = rulesCol.Item(name); } catch { existing = null; }
 
-                        var ok = enabled && action == 1 && direction == 1 && protocol == spec.Protocol
-                            && localPorts == spec.Port.ToString()
-                            && string.Equals(appName, spec.App, StringComparison.OrdinalIgnoreCase)
-                            && (profiles & 2) != 0
-                            && remoteAddrs.Split(',').Any(a => string.Equals(a.Trim(), "LocalSubnet", StringComparison.OrdinalIgnoreCase));
+                        if (existing is not null)
+                        {
+                            bool ok;
+                            try
+                            {
+                                bool enabled = existing.Enabled;
+                                int action = existing.Action;
+                                int direction = existing.Direction;
+                                int protocol = existing.Protocol;
+                                string localPorts = existing.LocalPorts?.ToString() ?? "";
+                                string appName = existing.ApplicationName?.ToString() ?? "";
+                                int profiles = existing.Profiles;
+                                string remoteAddrs = existing.RemoteAddresses?.ToString() ?? "";
 
-                        if (!ok) missing++;
-                        continue;
+                                ok = enabled && action == 1 && direction == 1 && protocol == spec.Protocol
+                                    && localPorts == spec.Port.ToString()
+                                    && string.Equals(appName, spec.App, StringComparison.OrdinalIgnoreCase)
+                                    && (profiles & 2) != 0
+                                    && remoteAddrs.Split(',').Any(a => string.Equals(a.Trim(), "LocalSubnet", StringComparison.OrdinalIgnoreCase));
+                            }
+                            finally
+                            {
+                                ReleaseCom(existing);
+                            }
+
+                            if (ok) continue;
+                            if (!repair)
+                            {
+                                missing++;
+                                continue;
+                            }
+
+                            // Existing rule is misconfigured/disabled/moved — remove and re-add cleanly.
+                            try { rulesCol.Remove(name); } catch { }
+                        }
+                        else if (!repair)
+                        {
+                            missing++;
+                            continue;
+                        }
+
+                        dynamic? rule = null;
+                        try
+                        {
+                            rule = Activator.CreateInstance(ruleType)!;
+                            rule.Name = name;
+                            rule.Direction = 1; // Inbound
+                            rule.ApplicationName = spec.App;
+                            rule.Protocol = spec.Protocol;
+                            rule.LocalPorts = spec.Port.ToString();
+                            rule.RemoteAddresses = "LocalSubnet";
+                            rule.Profiles = 2; // Private
+                            rule.Action = 1; // Allow
+                            rule.Enabled = true;
+                            rulesCol.Add(rule);
+                        }
+                        finally
+                        {
+                            ReleaseCom(rule);
+                        }
                     }
 
-                    if (!repair)
-                    {
-                        missing++;
-                        continue;
-                    }
-
-                    dynamic rule = Activator.CreateInstance(ruleType)!;
-                    rule.Name = name;
-                    rule.Direction = 1; // Inbound
-                    rule.ApplicationName = spec.App;
-                    rule.Protocol = spec.Protocol;
-                    rule.LocalPorts = spec.Port.ToString();
-                    rule.RemoteAddresses = "LocalSubnet";
-                    rule.Profiles = 2; // Private
-                    rule.Action = 1; // Allow
-                    rule.Enabled = true;
-                    rulesCol.Add(rule);
+                    return (missing, null);
                 }
-
-                return (missing, null);
+                finally
+                {
+                    ReleaseCom(rulesCol);
+                    ReleaseCom(policy);
+                }
             }
             catch (Exception ex)
             {
@@ -685,24 +726,38 @@ public sealed class WindowsGatewayManager : IGatewayManager
     public void RepairLogonLimit()
     {
         if (!IsAdmin || !IsAutoStartEnabled()) return;
+        dynamic? svc = null;
+        dynamic? folder = null;
+        dynamic? task = null;
+        dynamic? def = null;
+        dynamic? taskSettings = null;
         try
         {
             // Native Task Scheduler COM (Schedule.Service) to clear 72h ExecutionTimeLimit without spawning PowerShell!
             var schedType = Type.GetTypeFromProgID("Schedule.Service");
             if (schedType is null) return;
-            dynamic svc = Activator.CreateInstance(schedType)!;
+            svc = Activator.CreateInstance(schedType)!;
             svc.Connect();
-            dynamic folder = svc.GetFolder("\\");
-            dynamic task = folder.GetTask("WinkVPN");
-            dynamic def = task.Definition;
-            string currentLimit = def.Settings.ExecutionTimeLimit?.ToString() ?? "";
+            folder = svc.GetFolder("\\");
+            task = folder.GetTask("WinkVPN");
+            def = task.Definition;
+            taskSettings = def.Settings;
+            string currentLimit = taskSettings.ExecutionTimeLimit?.ToString() ?? "";
             if (currentLimit is "PT72H" or "P3D")
             {
-                def.Settings.ExecutionTimeLimit = "PT0S";
+                taskSettings.ExecutionTimeLimit = "PT0S";
                 folder.RegisterTaskDefinition("WinkVPN", def, 6, null, null, 3);
             }
         }
         catch { /* non-fatal */ }
+        finally
+        {
+            ReleaseCom(taskSettings);
+            ReleaseCom(def);
+            ReleaseCom(task);
+            ReleaseCom(folder);
+            ReleaseCom(svc);
+        }
     }
 
     public void RelaunchAsAdmin(string extraArgs)
@@ -746,7 +801,8 @@ public sealed class WindowsGatewayManager : IGatewayManager
         var elapsedMs = unchecked((uint)NativeMethods.GetTickCount64() - info.dwTime);
         if (elapsedMs < 5 * 60 * 1000) return false;
         var status = NativeMethods.CallNtPowerInformation(16, IntPtr.Zero, 0, out var state, sizeof(uint));
-        return status == 0 && (state & 0xF) == 0;
+        // 0x47 = ES_SYSTEM_REQUIRED (0x1) | ES_DISPLAY_REQUIRED (0x2) | ES_USER_PRESENT (0x4) | ES_AWAYMODE_REQUIRED (0x40)
+        return status == 0 && (state & 0x47u) == 0;
     }
 
     public Exception? ProbeDnsBind(string ip) => GatewayHelpers.ProbeDnsBind(ip);
@@ -829,7 +885,7 @@ public sealed class WindowsGatewayManager : IGatewayManager
         if (!saved.Matches(current)) return;
 
         var del = NativeMethods.DeleteIpForwardEntry2(ref current);
-        if (del != 0 && del != NativeMethods.ERROR_NOT_FOUND)
+        if (del != 0 && del != NativeMethods.ERROR_NOT_FOUND && del != NativeMethods.ERROR_FILE_NOT_FOUND)
             throw new InvalidOperationException($"删除路由失败 (code={del})");
     }
 
@@ -918,21 +974,39 @@ public sealed class WindowsGatewayManager : IGatewayManager
 
     private static bool NoOwnerOrCoreRunning(uint ownerPid)
     {
+        var selfPid = (uint)Environment.ProcessId;
+        var processes = Process.GetProcesses();
+        var busy = false;
         try
         {
-            foreach (var p in Process.GetProcesses())
+            foreach (var p in processes)
             {
                 try
                 {
-                    if ((uint)p.Id == ownerPid || p.ProcessName.Equals("sing-box", StringComparison.OrdinalIgnoreCase))
-                        return false;
+                    if (busy) continue;
+                    var pid = (uint)p.Id;
+                    var name = p.ProcessName;
+                    if (name.Equals("sing-box", StringComparison.OrdinalIgnoreCase))
+                    {
+                        busy = true;
+                        continue;
+                    }
+                    // Guard against Windows PID reuse after crash/reboot by also checking process name and excluding self.
+                    if (pid == ownerPid && pid != selfPid && name.Contains("winkvpn", StringComparison.OrdinalIgnoreCase))
+                        busy = true;
                 }
                 catch { }
-                finally { p.Dispose(); }
             }
-            return true;
+            return !busy;
         }
         catch { return false; }
+        finally
+        {
+            foreach (var p in processes)
+            {
+                try { p.Dispose(); } catch { }
+            }
+        }
     }
 
     private void PersistLocked()
@@ -943,14 +1017,36 @@ public sealed class WindowsGatewayManager : IGatewayManager
         if (!_record.IsValid())
             throw new InvalidOperationException("无法安全记录网卡与路由，请检查网卡后重试");
 
-        var json = JsonSerializer.Serialize(_record);
+        var bytes = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(_record));
         var tmp = _statePath + ".tmp";
-        File.WriteAllText(tmp, json);
+        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+        {
+            fs.Write(bytes, 0, bytes.Length);
+            fs.Flush(flushToDisk: true);
+        }
         File.Move(tmp, _statePath, overwrite: true);
     }
 
+    private static int? TryGetIPv4Index(NetworkInterface? nic)
+    {
+        if (nic is null || !nic.Supports(NetworkInterfaceComponent.IPv4)) return null;
+        try { return nic.GetIPProperties().GetIPv4Properties()?.Index; }
+        catch { return null; }
+    }
+
+    private static void ReleaseCom(object? obj)
+    {
+        if (obj is null) return;
+        try
+        {
+            if (Marshal.IsComObject(obj))
+                Marshal.FinalReleaseComObject(obj);
+        }
+        catch { }
+    }
+
     private static NetworkInterface? FindInterfaceByIndex(int index) =>
-        NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.GetIPProperties().GetIPv4Properties()?.Index == index);
+        NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => TryGetIPv4Index(n) == index);
 
     private static NetworkInterface? FindInterfaceByName(string name) =>
         NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Name == name);
@@ -979,9 +1075,18 @@ public sealed class WindowsGatewayManager : IGatewayManager
             RedirectStandardError = true,
         };
         proc.Start();
-        var o = proc.StandardOutput.ReadToEnd();
-        var e = proc.StandardError.ReadToEnd();
-        proc.WaitForExit(10_000);
+        // Read stdout and stderr concurrently to avoid classic pipe buffer deadlocks.
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
+        if (!proc.WaitForExit(10_000))
+        {
+            try { proc.Kill(entireProcessTree: true); } catch { }
+            output = "command timed out";
+            return -1;
+        }
+        Task.WaitAll([outTask, errTask], 2000);
+        var o = outTask.IsCompletedSuccessfully ? outTask.Result : "";
+        var e = errTask.IsCompletedSuccessfully ? errTask.Result : "";
         output = o + "\n" + e;
         return proc.ExitCode;
     }
@@ -1015,7 +1120,7 @@ public sealed class WindowsGatewayManager : IGatewayManager
         public bool Matches(NetworkInterface? nic, NativeMethods.MIB_IPINTERFACE_ROW row)
         {
             if (nic is null) return false;
-            var idx = nic.GetIPProperties().GetIPv4Properties()?.Index ?? -1;
+            var idx = TryGetIPv4Index(nic) ?? -1;
             var mac = string.Join(':', nic.GetPhysicalAddress().GetAddressBytes().Select(b => b.ToString("X2")));
             return Index == idx && (uint)Index == row.InterfaceIndex && Luid == row.InterfaceLuid && Name == nic.Name && string.Equals(Mac, mac, StringComparison.OrdinalIgnoreCase);
         }

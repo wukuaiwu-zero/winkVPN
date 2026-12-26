@@ -1,10 +1,9 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Windows.Input;
+using System.Windows.Threading;
 using WinkVPN.Core.Models;
 using WinkVPN.Core.Server;
-using WinkVPN.Windows.Themes;
 
 namespace WinkVPN.Windows.ViewModels;
 
@@ -22,34 +21,6 @@ public abstract class ViewModelBase : INotifyPropertyChanged
 
     protected void Raise([CallerMemberName] string? prop = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
-}
-
-public sealed class RelayCommand(Action execute, Func<bool>? canExecute = null) : ICommand
-{
-    public event EventHandler? CanExecuteChanged;
-    public bool CanExecute(object? parameter) => canExecute?.Invoke() ?? true;
-    public void Execute(object? parameter) => execute();
-    public void RaiseCanExecuteChanged() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);
-}
-
-public sealed class AsyncRelayCommand(Func<Task> execute, Func<bool>? canExecute = null) : ICommand
-{
-    private bool _running;
-    public event EventHandler? CanExecuteChanged;
-    public bool CanExecute(object? parameter) => !_running && (canExecute?.Invoke() ?? true);
-    public async void Execute(object? parameter)
-    {
-        if (!CanExecute(parameter)) return;
-        _running = true;
-        RaiseCanExecuteChanged();
-        try { await execute(); }
-        finally
-        {
-            _running = false;
-            RaiseCanExecuteChanged();
-        }
-    }
-    public void RaiseCanExecuteChanged() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);
 }
 
 public sealed class KeyValueRow(string key, string value, bool copyable = false)
@@ -134,11 +105,16 @@ public sealed class MainViewModel : ViewModelBase
     private readonly WinkController _controller;
     private readonly Dictionary<string, NodeMeasurement> _measurements = new(StringComparer.Ordinal);
     private readonly Dictionary<string, object?> _propCache = new(StringComparer.Ordinal);
+    private readonly DispatcherTimer _toastTimer;
+    private readonly DispatcherTimer _searchTimer;
     private CancellationTokenSource? _batchCts;
+    private long _batchGen;
     private int _batchDone;
     private int _batchTotal;
     private DateTimeOffset _quietSince;
     private bool _quietAlertShown;
+    private bool _dismissedRecoveryNote;
+    private string _lastSubSig = "";
     private (int Count, long LastAt, long LastDown, long LastUp) _lastThroughputSig;
     private (int Count, long LastAt, long LastRtt) _lastPulseSig;
 
@@ -147,7 +123,7 @@ public sealed class MainViewModel : ViewModelBase
     private StatusResponse _status;
     public StatusResponse Status => _status;
 
-    public string AppVersion { get; } = typeof(MainViewModel).Assembly.GetName().Version?.ToString(3) ?? "3.2.4";
+    public string AppVersion { get; } = typeof(MainViewModel).Assembly.GetName().Version?.ToString(3) ?? "3.2.6";
 
     private bool _busy;
     public bool Busy
@@ -158,6 +134,8 @@ public sealed class MainViewModel : ViewModelBase
             if (Set(ref _busy, value))
             {
                 RaiseIfChanged(nameof(CanToggleBoost), CanToggleBoost);
+                RaiseIfChanged(nameof(CanSwitchMode), CanSwitchMode);
+                RaiseIfChanged(nameof(CanChangeDownloadTag), CanChangeDownloadTag);
                 RaiseIfChanged(nameof(BoostButtonText), BoostButtonText);
             }
         }
@@ -192,7 +170,22 @@ public sealed class MainViewModel : ViewModelBase
     public string SearchText
     {
         get => _searchText;
-        set { if (Set(ref _searchText, value)) RefreshNodes(); }
+        set
+        {
+            if (Set(ref _searchText, value))
+            {
+                if (string.IsNullOrEmpty(value))
+                {
+                    _searchTimer.Stop();
+                    RefreshNodes();
+                }
+                else
+                {
+                    _searchTimer.Stop();
+                    _searchTimer.Start();
+                }
+            }
+        }
     }
 
     private string _sortBy = "default"; // default | quality | delay
@@ -213,14 +206,18 @@ public sealed class MainViewModel : ViewModelBase
     {
         get
         {
-            if (!string.IsNullOrEmpty(_status.RecoveryNote)) return _status.RecoveryNote;
             var block = _status.Conflicts?.FirstOrDefault(c => c.Level == "block");
-            if (block is not null) return $"{block.Reason}：{block.Advice}";
+            if (block is not null)
+                return string.IsNullOrEmpty(block.Advice) ? block.Reason : $"{block.Reason}：{block.Advice}";
+            if (_status.CoreFailed)
+                return "上次内核异常退出，请查看运行日志或连接诊断。";
+            if (!_dismissedRecoveryNote && !string.IsNullOrEmpty(_status.RecoveryNote))
+                return _status.RecoveryNote;
             if (!string.IsNullOrEmpty(_status.FailoverNote)) return _status.FailoverNote;
             if (!string.IsNullOrEmpty(_status.AutomationNote)) return _status.AutomationNote;
-            if (_status.CoreFailed) return "上次内核异常退出，请查看运行日志或连接诊断。";
             var warn = _status.Conflicts?.FirstOrDefault();
-            return warn is not null ? $"{warn.Reason}（{warn.Advice}）" : "";
+            if (warn is null) return "";
+            return string.IsNullOrEmpty(warn.Advice) ? warn.Reason : $"{warn.Reason}（{warn.Advice}）";
         }
     }
     public bool NoticeIsBlocking => _status.Conflicts?.Any(c => c.Level == "block") == true || _status.CoreFailed;
@@ -236,6 +233,8 @@ public sealed class MainViewModel : ViewModelBase
     public bool IsDownloadMode => _status.Mode == WinkModes.DownloadProxy;
     public string GatewayModeLabel => _status.Mode == WinkModes.GlobalRule ? "主机网关 · 全局" : "主机网关";
     public bool CanToggleBoost => !Busy;
+    public bool CanSwitchMode => !Busy && !_status.Running;
+    public bool CanChangeDownloadTag => !Busy;
 
     public string Headline
     {
@@ -391,33 +390,65 @@ public sealed class MainViewModel : ViewModelBase
 
     public ProxyNode? SelectedNode => _status.Nodes.FirstOrDefault(n => n.Tag == _status.SelectedTag);
 
-    public MainViewModel(WinkController controller)
+    public MainViewModel(WinkController controller, StatusResponse? initialStatus = null)
     {
         _controller = controller;
-        _status = controller.GetStatus();
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(3500) };
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer.Stop();
+            ToastText = "";
+        };
+        _searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _searchTimer.Tick += (_, _) =>
+        {
+            _searchTimer.Stop();
+            RefreshNodes();
+        };
+
+        _status = initialStatus ?? controller.GetStatus();
+        _lastSubSig = $"{_status.SubFormat}|{_status.LastUpdated}|{_status.Nodes.Count}";
         RefreshView();
     }
 
     public void ShowToast(string message)
     {
-        ToastText = message;
-        var snapshot = message;
-        _ = Task.Run(async () =>
+        void Apply()
         {
-            await Task.Delay(3500);
-            if (ToastText == snapshot)
-                System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
-                {
-                    if (ToastText == snapshot) ToastText = "";
-                });
-        });
+            ToastText = message;
+            _toastTimer.Stop();
+            if (!string.IsNullOrEmpty(message))
+                _toastTimer.Start();
+        }
+
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+            dispatcher.InvokeAsync(Apply);
+        else
+            Apply();
     }
 
     public void RefreshStatus() => ApplyStatus(_controller.GetStatus());
 
+    public async Task RefreshStatusAsync()
+    {
+        var next = await Task.Run(() => _controller.GetStatus()).ConfigureAwait(true);
+        ApplyStatus(next);
+    }
+
     public void ApplyStatus(StatusResponse next)
     {
         _status = next;
+        if (next.Running && !string.IsNullOrEmpty(next.RecoveryNote))
+            _dismissedRecoveryNote = true;
+
+        var subSig = $"{next.SubFormat}|{next.LastUpdated}|{next.Nodes.Count}";
+        if (subSig != _lastSubSig)
+        {
+            _lastSubSig = subSig;
+            _measurements.Clear();
+        }
+
         CheckQuietDownloadAlert();
         RefreshView();
     }
@@ -468,6 +499,8 @@ public sealed class MainViewModel : ViewModelBase
         RaiseIfChanged(nameof(IsDownloadMode), IsDownloadMode);
         RaiseIfChanged(nameof(GatewayModeLabel), GatewayModeLabel);
         RaiseIfChanged(nameof(CanToggleBoost), CanToggleBoost);
+        RaiseIfChanged(nameof(CanSwitchMode), CanSwitchMode);
+        RaiseIfChanged(nameof(CanChangeDownloadTag), CanChangeDownloadTag);
         RaiseIfChanged(nameof(Headline), Headline);
         RaiseIfChanged(nameof(Subtitle), Subtitle);
         RaiseIfChanged(nameof(BoostButtonText), BoostButtonText);
@@ -678,8 +711,6 @@ public sealed class MainViewModel : ViewModelBase
     public void ForceRefreshThemeBindings()
     {
         _propCache.Remove(nameof(NoticeIsBlocking));
-        VisibleNodes.Clear();
-        RefreshNodes();
         Raise(nameof(NoticeIsBlocking));
     }
 
@@ -789,9 +820,9 @@ public sealed class MainViewModel : ViewModelBase
 
     // --- Core Actions ---
 
-    public async Task ToggleBoostAsync()
+    public async Task<(bool Ok, string Message)> ToggleBoostAsync()
     {
-        if (Busy) return;
+        if (Busy) return (false, "");
         Busy = true;
         try
         {
@@ -799,22 +830,28 @@ public sealed class MainViewModel : ViewModelBase
             {
                 CancelBatch();
                 await _controller.StopBoostAsync();
-                ShowToast(IsDownloadMode ? "轻量下载代理已停止，请关闭 Switch 代理" : "主机网关已停止，请切回日常 Wi-Fi");
+                var msg = IsDownloadMode ? "轻量下载代理已停止，请关闭 Switch 代理" : "主机网关已停止，请切回日常 Wi-Fi";
+                ShowToast(msg);
+                return (true, msg);
             }
             else
             {
                 await _controller.StartBoostAsync();
-                ShowToast(IsDownloadMode ? "轻量下载代理已开启" : "Switch 主机网关已开启");
+                _dismissedRecoveryNote = true;
+                var msg = IsDownloadMode ? "轻量下载代理已开启" : "Switch 主机网关已开启";
+                ShowToast(msg);
+                return (true, msg);
             }
         }
         catch (Exception ex)
         {
             ShowToast(ex.Message);
+            return (false, ex.Message);
         }
         finally
         {
             Busy = false;
-            RefreshStatus();
+            await RefreshStatusAsync();
         }
     }
 
@@ -830,20 +867,25 @@ public sealed class MainViewModel : ViewModelBase
                 : "已切到主机网关，请关闭 Switch 代理并按提示填写网关与 DNS");
         }
         catch (Exception ex) { ShowToast(ex.Message); }
-        finally { Busy = false; RefreshStatus(); }
+        finally { Busy = false; await RefreshStatusAsync(); }
     }
 
-    public async Task SelectNodeAsync(string tag, bool download = false)
+    public async Task<bool> SelectNodeAsync(string tag, bool download = false)
     {
-        if (Busy) return;
+        if (Busy) return false;
         Busy = true;
         try
         {
             await _controller.SelectPathAsync(tag, download);
             ShowToast(download ? $"已切换下载线路：{tag}" : $"已选择线路：{tag}");
+            return true;
         }
-        catch (Exception ex) { ShowToast(ex.Message); }
-        finally { Busy = false; RefreshStatus(); }
+        catch (Exception ex)
+        {
+            ShowToast(ex.Message);
+            return false;
+        }
+        finally { Busy = false; await RefreshStatusAsync(); }
     }
 
     public async Task ToggleFavoriteAsync()
@@ -858,17 +900,23 @@ public sealed class MainViewModel : ViewModelBase
             await _controller.UpdateSettingsAsync(new SettingsUpdateRequest { Favorites = favs }, isLocal: true);
         }
         catch (Exception ex) { ShowToast(ex.Message); }
-        finally { Busy = false; RefreshStatus(); }
+        finally { Busy = false; await RefreshStatusAsync(); }
     }
 
-    public async Task CheckCurrentRouteAsync()
+    public async Task<(bool Ok, string Summary)> CheckCurrentRouteAsync()
     {
         var node = SelectedNode;
-        if (node is null || Busy) return;
+        if (node is null)
+        {
+            const string msg = "请先选择一条可用线路";
+            ShowToast(msg);
+            return (false, msg);
+        }
+        if (Busy) return (false, "正在处理其他操作");
         if (_status.Running)
         {
-            await MeasureNodesAsync([node]);
-            return;
+            var ms = await ProbeSingleNodeAsync(node);
+            return ms.HasValue ? (true, $"HTTP {ms.Value} ms") : (false, "HTTP 检测超时");
         }
 
         Busy = true;
@@ -878,18 +926,68 @@ public sealed class MainViewModel : ViewModelBase
         {
             var ms = await _controller.PreflightAsync(node.Tag);
             _measurements[node.Tag] = new NodeMeasurement { DelayMs = ms, Count = 1, Total = 1 };
-            ShowToast($"当前线路 HTTP 延迟 {ms} ms");
+            var msg = $"当前线路 HTTP 延迟 {ms} ms";
+            ShowToast(msg);
+            return (true, msg);
         }
         catch (Exception ex)
         {
             _measurements[node.Tag] = new NodeMeasurement { DelayMs = null, Count = 0, Total = 1 };
             ShowToast(ex.Message);
+            return (false, ex.Message);
         }
         finally
         {
             Busy = false;
-            RefreshStatus();
+            await RefreshStatusAsync();
         }
+    }
+
+    public async Task<int?> ProbeSingleNodeAsync(ProxyNode node, CancellationToken ct = default)
+    {
+        if (!_status.Running)
+        {
+            ShowToast("请先开启加速后再测节点延迟，或点「线路检测」预检当前线路");
+            return null;
+        }
+
+        var probesPerNode = Scene == "game" ? 3 : 1;
+        _measurements[node.Tag] = new NodeMeasurement { Pending = true };
+        RefreshNodes();
+        RaiseIfChanged(nameof(NodeStateText), NodeStateText);
+
+        var samples = new List<int>(probesPerNode);
+        for (var i = 0; i < probesPerNode && !ct.IsCancellationRequested; i++)
+        {
+            try
+            {
+                var ms = await _controller.TestDelayAsync(node.Tag, ct);
+                if (ms > 0) samples.Add(ms);
+            }
+            catch { }
+        }
+
+        if (ct.IsCancellationRequested)
+        {
+            if (_measurements.TryGetValue(node.Tag, out var cur) && cur.Pending)
+                _measurements.Remove(node.Tag);
+            RefreshNodes();
+            return null;
+        }
+
+        samples.Sort();
+        int? median = samples.Count > 0 ? (samples[samples.Count / 2] + samples[(samples.Count - 1) / 2]) / 2 : null;
+        int? spread = samples.Count >= 2 ? samples[^1] - samples[0] : null;
+        _measurements[node.Tag] = new NodeMeasurement
+        {
+            DelayMs = median,
+            SpreadMs = spread,
+            Count = samples.Count,
+            Total = probesPerNode,
+        };
+        RefreshNodes();
+        RaiseIfChanged(nameof(NodeStateText), NodeStateText);
+        return median;
     }
 
     public async Task ToggleBatchMeasureAsync()
@@ -913,6 +1011,7 @@ public sealed class MainViewModel : ViewModelBase
         if (targets.Count == 0) return;
         CancelBatch();
 
+        var gen = Interlocked.Increment(ref _batchGen);
         var cts = new CancellationTokenSource();
         _batchCts = cts;
         _batchDone = 0;
@@ -928,11 +1027,12 @@ public sealed class MainViewModel : ViewModelBase
                 await gate.WaitAsync(cts.Token);
                 try
                 {
-                    if (cts.IsCancellationRequested) return;
+                    if (cts.IsCancellationRequested || Volatile.Read(ref _batchGen) != gen) return;
+                    var prev = _measurements.TryGetValue(node.Tag, out var existing) && !existing.Pending ? existing : null;
                     _measurements[node.Tag] = new NodeMeasurement { Pending = true };
                     System.Windows.Application.Current?.Dispatcher.InvokeAsync(RefreshNodes);
 
-                    var samples = new List<int>();
+                    var samples = new List<int>(probesPerNode);
                     for (var i = 0; i < probesPerNode && !cts.IsCancellationRequested; i++)
                     {
                         try
@@ -943,9 +1043,13 @@ public sealed class MainViewModel : ViewModelBase
                         catch { }
                     }
 
+                    if (Volatile.Read(ref _batchGen) != gen) return;
+
                     if (cts.IsCancellationRequested)
                     {
-                        _measurements.Remove(node.Tag);
+                        // Restore prior valid measurement instead of wiping it on cancellation.
+                        if (prev is not null) _measurements[node.Tag] = prev;
+                        else _measurements.Remove(node.Tag);
                         return;
                     }
 
@@ -963,8 +1067,8 @@ public sealed class MainViewModel : ViewModelBase
                     System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
                     {
                         RefreshNodes();
-                        Raise(nameof(BatchButtonText));
-                        Raise(nameof(NodeStateText));
+                        RaiseIfChanged(nameof(BatchButtonText), BatchButtonText);
+                        RaiseIfChanged(nameof(NodeStateText), NodeStateText);
                     });
                 }
                 finally
@@ -986,6 +1090,7 @@ public sealed class MainViewModel : ViewModelBase
 
     public void CancelBatch()
     {
+        Interlocked.Increment(ref _batchGen);
         try { _batchCts?.Cancel(); } catch { }
         _batchCts = null;
     }
@@ -999,7 +1104,7 @@ public sealed class MainViewModel : ViewModelBase
             ShowToast("已取消本次空闲自动停止");
         }
         catch (Exception ex) { ShowToast(ex.Message); }
-        RefreshStatus();
+        await RefreshStatusAsync();
     }
 
     public List<string> PickSmartCandidates()

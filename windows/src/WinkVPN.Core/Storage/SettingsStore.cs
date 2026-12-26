@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using WinkVPN.Core.Models;
 
@@ -30,6 +31,11 @@ public sealed class SettingsStore
     {
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
+            // Check LOCALAPPDATA env var first so isolated test workspaces and portable launches work cleanly.
+            var envLocal = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            if (!string.IsNullOrWhiteSpace(envLocal))
+                return Path.Combine(envLocal.Trim(), "WinkVPN");
+
             var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (!string.IsNullOrEmpty(localAppData))
                 return Path.Combine(localAppData, "WinkVPN");
@@ -52,11 +58,25 @@ public sealed class SettingsStore
     private void LoadIfExists()
     {
         if (!File.Exists(_filePath)) return;
-        var raw = File.ReadAllText(_filePath);
-        var loaded = JsonSerializer.Deserialize<Settings>(raw, WinkJson.Indented);
-        if (loaded is null) return;
-        Normalize(loaded);
-        _settings = loaded;
+        try
+        {
+            var raw = File.ReadAllText(_filePath);
+            var loaded = JsonSerializer.Deserialize<Settings>(raw, WinkJson.Indented);
+            if (loaded is null) return;
+            Normalize(loaded);
+            _settings = loaded;
+        }
+        catch (JsonException)
+        {
+            // Preserve corrupt file for user inspection instead of crashing startup permanently.
+            try
+            {
+                var backup = _filePath + ".corrupt";
+                File.Copy(_filePath, backup, overwrite: true);
+            }
+            catch { }
+            _settings = DefaultSettings();
+        }
     }
 
     private static void Normalize(Settings s)
@@ -68,6 +88,15 @@ public sealed class SettingsStore
         if (string.IsNullOrEmpty(s.Theme)) s.Theme = "tide";
         s.Automation ??= new AutomationSettings();
         s.Nodes ??= [];
+        s.DownloadTag ??= "";
+        s.ScenePreset ??= "";
+        s.Game ??= "";
+        s.ConsoleMac ??= "";
+        s.SubUrl ??= "";
+        s.SubFormat ??= "";
+        s.SelectedTag ??= "";
+        s.CustomSwitchIp ??= "";
+        s.LastUpdated ??= "";
     }
 
     private static List<ProxyNode> BuildSanitizedNodes(List<ProxyNode> nodes)
@@ -105,9 +134,13 @@ public sealed class SettingsStore
             var next = _settings.Clone();
             mutate(next);
             Normalize(next);
-            var json = JsonSerializer.Serialize(next, WinkJson.Indented);
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(next, WinkJson.Indented));
             var tmp = _filePath + ".tmp";
-            File.WriteAllText(tmp, json);
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                fs.Write(bytes, 0, bytes.Length);
+                fs.Flush(flushToDisk: true);
+            }
             File.Move(tmp, _filePath, overwrite: true);
             _settings = next;
             _sanitizedNodes = BuildSanitizedNodes(next.Nodes);

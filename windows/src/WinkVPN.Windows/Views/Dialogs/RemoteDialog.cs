@@ -1,8 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
 using WinkVPN.Windows.Controls;
+using WinkVPN.Windows.Platform;
 using WinkVPN.Windows.ViewModels;
-using Clipboard = System.Windows.Clipboard;
 using HorizontalAlignment = System.Windows.HorizontalAlignment;
 using Orientation = System.Windows.Controls.Orientation;
 
@@ -13,8 +13,8 @@ public sealed class RemoteDialog : DialogWindow
     private readonly MainViewModel _vm;
     private readonly StackPanel _clientsPanel = new();
 
-    public RemoteDialog(MainViewModel vm, int listeningPort)
-        : base("手机遥控", "局域网扫码与授权管理", width: 520, maxHeight: 680)
+    public RemoteDialog(MainViewModel vm, int listeningPort, bool isLanAccessible = true)
+        : base("手机遥控", "局域网扫码与授权管理", width: 520, maxHeight: 680, toastSource: vm)
     {
         _vm = vm;
         var st = vm.Status;
@@ -22,9 +22,20 @@ public sealed class RemoteDialog : DialogWindow
         var hasIp = !string.IsNullOrEmpty(st.Net.PcIp);
         var url = hasIp ? $"http://{st.Net.PcIp}:{port}" : "";
 
-        // QR Code Card
         var qrStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-        if (hasIp)
+        if (!isLanAccessible)
+        {
+            var warn = new TextBlock
+            {
+                Text = "当前遥控服务因端口冲突仅监听本机回环 (127.0.0.1)，局域网手机暂无法接入。请释放端口后重启程序。",
+                FontSize = 12.5,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 8),
+            };
+            warn.SetResourceReference(TextBlock.ForegroundProperty, "WarnBrush");
+            qrStack.Children.Add(warn);
+        }
+        else if (hasIp)
         {
             qrStack.Children.Add(new QrCodeControl
             {
@@ -50,8 +61,7 @@ public sealed class RemoteDialog : DialogWindow
             var copyUrlBtn = MakeButton("复制遥控地址", "GhostButton");
             copyUrlBtn.Click += (_, _) =>
             {
-                Clipboard.SetText(url);
-                _vm.ShowToast("已复制手机遥控地址");
+                _vm.ShowToast(UiClipboard.TryCopy(url) ? "已复制手机遥控地址" : "剪贴板被占用，请重试");
             };
             copyRow.Children.Add(copyUrlBtn);
 
@@ -60,8 +70,7 @@ public sealed class RemoteDialog : DialogWindow
                 var copyMacBtn = MakeButton($"复制网卡 MAC ({st.Net.Mac})", "GhostButton", leftMargin: 8);
                 copyMacBtn.Click += (_, _) =>
                 {
-                    Clipboard.SetText(st.Net.Mac);
-                    _vm.ShowToast("已复制电脑网卡 MAC（可用于 Android WOL 唤醒）");
+                    _vm.ShowToast(UiClipboard.TryCopy(st.Net.Mac) ? "已复制电脑网卡 MAC（可用于 Android WOL 唤醒）" : "剪贴板被占用，请重试");
                 };
                 copyRow.Children.Add(copyMacBtn);
             }
@@ -75,16 +84,21 @@ public sealed class RemoteDialog : DialogWindow
         BodyPanel.Children.Add(MakeCard(qrStack));
         BodyPanel.Children.Add(MakeHint("手机连同一家庭 Wi-Fi 扫码打开，或在 Android App 中填入上方 IP、端口与 MAC。核对手机 IP 后点击允许，已授权设备可切换线路并控制电源，仅限可信家庭网络使用。", topMargin: 0, bottomMargin: 10));
 
-        // Clients section
         BodyPanel.Children.Add(MakeSectionHeader("授权设备", topMargin: 2));
         BodyPanel.Children.Add(MakeCard(_clientsPanel, bottomMargin: 0));
 
         var refreshBtn = MakeButton("刷新授权状态", "GhostButton");
         refreshBtn.Click += (_, _) => RefreshClients();
-        FooterPanel.Children.Add(refreshBtn);
+        AddFooterButton(refreshBtn);
+
+        // Live auto-refresh when a phone scans QR code and hits /api/status (SetPendingRemoteIp).
+        _vm.Controller.StateChanged += OnControllerStateChanged;
+        Closed += (_, _) => _vm.Controller.StateChanged -= OnControllerStateChanged;
 
         RefreshClients();
     }
+
+    private void OnControllerStateChanged() => Dispatcher.InvokeAsync(RefreshClients);
 
     private void RefreshClients()
     {
@@ -125,7 +139,7 @@ public sealed class RemoteDialog : DialogWindow
 
         if (state.Trusted.Count == 0)
         {
-            _clientsPanel.Children.Add(MakeHint("暂无已授权手机 IP。用手机访问一次上方地址后，这里会出现待确认请求。", topMargin: 0, bottomMargin: 0));
+            _clientsPanel.Children.Add(MakeHint("暂无已授权手机 IP。用手机访问一次上方地址后，这里会自动出现待确认请求。", topMargin: 0, bottomMargin: 0));
             return;
         }
 

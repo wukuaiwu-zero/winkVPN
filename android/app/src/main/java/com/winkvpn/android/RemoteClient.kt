@@ -85,7 +85,7 @@ object RemoteClient {
     }
 
     fun startBoost(host: String, port: Int): RemoteStatus {
-        val root = requestJson(host, port, "POST", "/api/boost/start", JSONObject(), readTimeout = 12000)
+        val root = requestJson(host, port, "POST", "/api/boost/start", JSONObject(), readTimeout = 25000)
         return parseStatus(root)
     }
 

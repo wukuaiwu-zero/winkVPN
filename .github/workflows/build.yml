@@ -6,10 +6,17 @@ on:
       - main
     tags:
       - "v*"
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-windows:
@@ -24,6 +31,17 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      - name: Cache NuGet packages & core archives
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nuget/packages
+            .build-cache/sing-box-*.zip
+            .build-cache/wintun-*.zip
+          key: ${{ runner.os }}-dotnet10-${{ hashFiles('windows/src/**/*.csproj', 'windows/scripts/build-windows.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-dotnet10-
+
       - name: Run C# core & API contract tests
         run: dotnet test windows/src/WinkVPN.Core.Tests/WinkVPN.Core.Tests.csproj -c Release --nologo
 
@@ -37,6 +55,24 @@ jobs:
         with:
           name: WinkVPN-windows
           path: dist/WinkVPN.exe
+
+  smoke-test-windows:
+    name: Windows Runtime Smoke Test
+    needs: [build-windows]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: WinkVPN-windows
+          path: dist
+
+      - name: Run packaged WinkVPN.exe smoke test
+        shell: pwsh
+        run: ./windows/scripts/test-packaged.ps1 -ExePath dist/WinkVPN.exe
 
   build-android:
     name: Build Android (APK)
@@ -78,8 +114,11 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build-windows, build-android]
+    if: github.event_name != 'pull_request'
+    needs: [smoke-test-windows, build-android]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@v4
@@ -97,7 +136,8 @@ jobs:
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'WinkVPN Latest Build' }}
           body: |
             自动构建产物（可直接下载安装）：
-            - `WinkVPN.exe`：Windows 10/11 64 位纯原生 C# (.NET 10 + WPF) 单文件托盘端（零 WebView，内置 `sing-box v1.14.10` + `wintun.dll`）
+            - `WinkVPN.exe`：Windows 10/11 64 位纯原生 C# (.NET 10 + WPF) 单文件托盘端（零 WebView，内置 `sing-box` + `wintun.dll`，已通过 `windows-latest` 实机冒烟验证）
             - `WinkVPN-android-debug.apk`：Android 手机端（免 Root，支持 WOL 唤醒电脑、遥控面板与免电脑 eShop 代理）
           files: release-assets/*
-          make_latest: true
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+          make_latest: ${{ startsWith(github.ref, 'refs/tags/v') }}

@@ -39,9 +39,9 @@ public sealed partial class SingBoxRunner
     private readonly string _singBoxPath;
     private readonly string _dataDir;
     private readonly IProcessSupervisor _supervisor;
-    private readonly HttpClient _httpClient = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(6) };
-    private readonly HttpClient _streamClient = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };
-    private readonly HttpClient _consoleClient = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromMilliseconds(1500) };
+    private static readonly HttpClient SharedHttpClient = new(new SocketsHttpHandler { UseProxy = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2) }) { Timeout = TimeSpan.FromSeconds(6) };
+    private static readonly HttpClient SharedStreamClient = new(new SocketsHttpHandler { UseProxy = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2) }) { Timeout = Timeout.InfiniteTimeSpan };
+    private static readonly HttpClient SharedConsoleClient = new(new SocketsHttpHandler { UseProxy = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2) }) { Timeout = TimeSpan.FromMilliseconds(1500) };
     private readonly List<string> _logs = [];
 
     private Process? _proc;
@@ -107,7 +107,15 @@ public sealed partial class SingBoxRunner
             check.Start();
             var stdOutTask = check.StandardOutput.ReadToEndAsync(ct);
             var stdErrTask = check.StandardError.ReadToEndAsync(ct);
-            await check.WaitForExitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await check.WaitForExitAsync(ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                try { check.Kill(entireProcessTree: true); } catch { }
+                throw;
+            }
             if (check.ExitCode != 0)
             {
                 var errOut = ((await stdErrTask.ConfigureAwait(false)) + "\n" + (await stdOutTask.ConfigureAwait(false))).Trim();
@@ -168,7 +176,15 @@ public sealed partial class SingBoxRunner
             _ = WatchConsoleAsync(watchCts.Token, clashApiPort, consoleIp);
         _ = WaitProcessAsync(proc, outTask, errTask, doneTcs, release);
 
-        await Task.Delay(450, ct).ConfigureAwait(false);
+        try
+        {
+            await Task.Delay(450, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            try { await StopAsync().ConfigureAwait(false); } catch { }
+            throw;
+        }
         if (!IsRunning)
         {
             await Task.WhenAny(doneTcs.Task, Task.Delay(500, ct)).ConfigureAwait(false);
@@ -183,6 +199,7 @@ public sealed partial class SingBoxRunner
     {
         Process? proc;
         Task doneTask;
+        CancellationTokenSource? watchCts;
         lock (_lock)
         {
             if (!_running || _proc is null)
@@ -193,10 +210,12 @@ public sealed partial class SingBoxRunner
             }
             proc = _proc;
             doneTask = _doneTcs.Task;
+            watchCts = _watchCts;
             _stopping = true;
-            try { _watchCts?.Cancel(); } catch { }
             AppendLogLocked("[WinkVPN] 正在停止 sing-box...");
         }
+
+        try { watchCts?.Cancel(); } catch { }
 
         if (_supervisor.TryGracefulInterrupt(proc))
         {
@@ -268,7 +287,7 @@ public sealed partial class SingBoxRunner
         {
             Content = new StringContent(payload, Encoding.UTF8, "application/json"),
         };
-        using var resp = await _httpClient.SendAsync(req, ct).ConfigureAwait(false);
+        using var resp = await SharedHttpClient.SendAsync(req, ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
         {
             var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -291,7 +310,7 @@ public sealed partial class SingBoxRunner
 
         var escaped = Uri.EscapeDataString(tag);
         var url = $"http://127.0.0.1:{port}/proxies/{escaped}/delay?timeout=5000&url={Uri.EscapeDataString("https://www.gstatic.com/generate_204")}";
-        using var resp = await _httpClient.GetAsync(url, ct).ConfigureAwait(false);
+        using var resp = await SharedHttpClient.GetAsync(url, ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
             throw new HttpRequestException($"HTTP {(int)resp.StatusCode}");
         using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false), cancellationToken: ct).ConfigureAwait(false);
@@ -315,9 +334,9 @@ public sealed partial class SingBoxRunner
                 LogLevel = "warn",
             });
             var probe = new SingBoxRunner(_singBoxPath, dir, _supervisor);
-            await probe.StartAsync(cfg, apiPort, ct).ConfigureAwait(false);
             try
             {
+                await probe.StartAsync(cfg, apiPort, ct).ConfigureAwait(false);
                 return await probe.TestDelayAsync(node.Tag, ct).ConfigureAwait(false);
             }
             finally
@@ -383,8 +402,7 @@ public sealed partial class SingBoxRunner
         Directory.CreateDirectory(dir);
         try
         {
-            var apiPort = ReserveEphemeralPort();
-            var proxyPort = ReserveEphemeralPort();
+            var (apiPort, proxyPort) = ReserveDistinctEphemeralPorts();
             var cfg = GatewayConfigBuilder.BuildGatewayConfig(new GatewayOptions
             {
                 Nodes = [node],
@@ -396,15 +414,15 @@ public sealed partial class SingBoxRunner
             var probe = new SingBoxRunner(_singBoxPath, dir, _supervisor);
             try
             {
-                await probe.StartAsync(cfg, apiPort, ct).ConfigureAwait(false);
-            }
-            catch
-            {
-                return result;
-            }
+                try
+                {
+                    await probe.StartAsync(cfg, apiPort, ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    return result;
+                }
 
-            try
-            {
                 var h = new HealthSnapshot();
                 for (var i = 0; i < 3; i++)
                 {
@@ -492,6 +510,7 @@ public sealed partial class SingBoxRunner
             try { release(); } catch { }
             try { proc.Dispose(); } catch { }
 
+            CancellationTokenSource? watchToDispose = null;
             lock (_lock)
             {
                 if (_proc == proc)
@@ -503,11 +522,18 @@ public sealed partial class SingBoxRunner
                     _startedAt = default;
                     _traffic = new TrafficStats();
                     _console = null;
-                    try { _watchCts?.Cancel(); } catch { }
+                    watchToDispose = _watchCts;
+                    _watchCts = null;
                     AppendLogLocked(exitCode == 0
                         ? "[WinkVPN] sing-box 进程已正常退出"
                         : $"[WinkVPN] sing-box 进程已退出 (exit={exitCode})");
                 }
+            }
+            if (watchToDispose is not null)
+            {
+                try { watchToDispose.Cancel(); } catch { }
+                // Give watch tasks a brief window to observe cancellation before disposing CTS.
+                _ = Task.Delay(250).ContinueWith(_ => { try { watchToDispose.Dispose(); } catch { } });
             }
             doneTcs.TrySetResult();
         }
@@ -520,7 +546,7 @@ public sealed partial class SingBoxRunner
         {
             try
             {
-                using var resp = await _streamClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                using var resp = await SharedStreamClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode) { await Task.Delay(800, ct).ConfigureAwait(false); continue; }
                 await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                 using var reader = new StreamReader(stream);
@@ -565,7 +591,7 @@ public sealed partial class SingBoxRunner
             ConsoleStats? stats = null;
             try
             {
-                using var resp = await _consoleClient.GetAsync(url, ct).ConfigureAwait(false);
+                using var resp = await SharedConsoleClient.GetAsync(url, ct).ConfigureAwait(false);
                 if (resp.IsSuccessStatusCode)
                 {
                     await using var s = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
@@ -602,6 +628,19 @@ public sealed partial class SingBoxRunner
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
         return port;
+    }
+
+    private static (int First, int Second) ReserveDistinctEphemeralPorts()
+    {
+        using var l1 = new TcpListener(IPAddress.Loopback, 0);
+        using var l2 = new TcpListener(IPAddress.Loopback, 0);
+        l1.Start();
+        l2.Start();
+        var p1 = ((IPEndPoint)l1.LocalEndpoint).Port;
+        var p2 = ((IPEndPoint)l2.LocalEndpoint).Port;
+        l1.Stop();
+        l2.Stop();
+        return (p1, p2);
     }
 
     private static string StripAnsi(string s) => s.Contains('\x1b') ? AnsiRegex().Replace(s, "") : s;

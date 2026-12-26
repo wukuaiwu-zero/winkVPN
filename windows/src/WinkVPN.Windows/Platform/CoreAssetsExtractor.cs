@@ -48,14 +48,21 @@ public static class CoreAssetsExtractor
             return;
 
         gzStream.Position = 0;
-        var tmp = targetPath + ".tmp";
-        using (var gz = new GZipStream(gzStream, CompressionMode.Decompress, leaveOpen: true))
-        using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 65536))
+        var tmp = $"{targetPath}.{Environment.ProcessId}.tmp";
+        try
         {
-            gz.CopyTo(dst, bufferSize: 65536);
-        }
+            using (var gz = new GZipStream(gzStream, CompressionMode.Decompress, leaveOpen: true))
+            using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 65536))
+            {
+                gz.CopyTo(dst, bufferSize: 65536);
+            }
 
-        File.Move(tmp, targetPath, overwrite: true);
-        File.WriteAllText(stampPath, expectedHash);
+            File.Move(tmp, targetPath, overwrite: true);
+            File.WriteAllText(stampPath, expectedHash);
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
     }
 }

@@ -32,15 +32,22 @@ fi
 
 mkdir -p "$CACHE_DIR" "$ASSETS_DIR" "$DIST_DIR"
 
-if [ ! -f "$CACHE_DIR/$SINGBOX_ZIP" ]; then
-  echo "Downloading $SINGBOX_ZIP ..."
-  curl -fSL --max-time 180 -o "$CACHE_DIR/$SINGBOX_ZIP" "$SINGBOX_URL"
-fi
+download_atomic() {
+  local url="$1"
+  local dest="$2"
+  local max_time="$3"
+  if [ -f "$dest" ]; then
+    return 0
+  fi
+  echo "Downloading $(basename "$dest") ..."
+  local part="${dest}.part.$$"
+  trap 'rm -f "$part"' RETURN
+  curl -fSL --retry 3 --retry-delay 2 --max-time "$max_time" -o "$part" "$url"
+  mv -f "$part" "$dest"
+}
 
-if [ ! -f "$CACHE_DIR/$WINTUN_ZIP" ]; then
-  echo "Downloading $WINTUN_ZIP ..."
-  curl -fSL --max-time 120 -o "$CACHE_DIR/$WINTUN_ZIP" "$WINTUN_URL"
-fi
+download_atomic "$SINGBOX_URL" "$CACHE_DIR/$SINGBOX_ZIP" 180
+download_atomic "$WINTUN_URL" "$CACHE_DIR/$WINTUN_ZIP" 120
 
 TMP_EXTRACT="$(mktemp -d)"
 trap 'rm -rf "$TMP_EXTRACT"' EXIT
@@ -51,7 +58,8 @@ if [ -z "$SB_EXE" ]; then
   echo "ERROR: sing-box.exe not found inside $SINGBOX_ZIP" >&2
   exit 1
 fi
-gzip -9 -c "$SB_EXE" > "$ASSETS_DIR/sing-box.exe.gz"
+# Use -n so gzip omits variable timestamps and produces deterministic SHA-256 across rebuilds.
+gzip -9 -n -c "$SB_EXE" > "$ASSETS_DIR/sing-box.exe.gz"
 
 unzip -q -o "$CACHE_DIR/$WINTUN_ZIP" -d "$TMP_EXTRACT/wt"
 WT_DLL="$TMP_EXTRACT/wt/wintun/bin/amd64/wintun.dll"
@@ -62,7 +70,7 @@ if [ -z "$WT_DLL" ] || [ ! -f "$WT_DLL" ]; then
   echo "ERROR: amd64 wintun.dll not found inside $WINTUN_ZIP" >&2
   exit 1
 fi
-gzip -9 -c "$WT_DLL" > "$ASSETS_DIR/wintun.dll.gz"
+gzip -9 -n -c "$WT_DLL" > "$ASSETS_DIR/wintun.dll.gz"
 
 echo "Publishing native C# WPF single-file WinkVPN.exe (.NET $(dotnet --version)) ..."
 rm -rf "$PUBLISH_DIR"

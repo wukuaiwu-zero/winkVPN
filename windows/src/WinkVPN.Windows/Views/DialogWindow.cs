@@ -1,9 +1,10 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using System.Windows.Shell;
 using WinkVPN.Windows.Themes;
+using WinkVPN.Windows.ViewModels;
 using Button = System.Windows.Controls.Button;
 using HorizontalAlignment = System.Windows.HorizontalAlignment;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
@@ -12,21 +13,35 @@ using Orientation = System.Windows.Controls.Orientation;
 namespace WinkVPN.Windows.Views;
 
 /// <summary>
-/// Shared themed native WPF modal dialog with custom Windows 11 rounded chrome,
-/// DWM dark/light titlebar sync, and Escape-to-close support.
+/// Shared themed native WPF modal dialog with Windows 11 DWM rounded corners,
+/// work-area height clamping, bubbling Escape handling (lets open ComboBox close first),
+/// and an in-dialog floating Toast overlay so errors/confirmations are never obscured.
 /// </summary>
 public abstract class DialogWindow : Window
 {
     protected readonly StackPanel BodyPanel;
     protected readonly StackPanel FooterPanel;
+    private readonly Border _footerBorder;
+    private readonly Border _toastBorder;
+    private readonly TextBlock _toastText;
     private readonly TextBlock _titleBlock;
     private readonly TextBlock _subtitleBlock;
+    private MainViewModel? _toastSource;
 
-    protected DialogWindow(string title, string? subtitle = null, double width = 560, double maxHeight = 720)
+    protected DialogWindow(string title, string? subtitle = null, double width = 560, double maxHeight = 720, MainViewModel? toastSource = null)
     {
+        var workHeight = SystemParameters.WorkArea.Height;
+        var clampedMaxHeight = workHeight > 200
+            ? Math.Min(maxHeight, Math.Max(420, workHeight - 40))
+            : maxHeight;
+        var workWidth = SystemParameters.WorkArea.Width;
+        var clampedWidth = workWidth > 300
+            ? Math.Min(width, Math.Max(420, workWidth - 40))
+            : width;
+
         Title = title;
-        Width = width;
-        MaxHeight = maxHeight;
+        Width = clampedWidth;
+        MaxHeight = clampedMaxHeight;
         SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ResizeMode = ResizeMode.NoResize;
@@ -36,22 +51,24 @@ public abstract class DialogWindow : Window
         SetResourceReference(ForegroundProperty, "InkBrush");
         SetResourceReference(FontFamilyProperty, "UiFont");
 
+        // CornerRadius=0 + GlassFrameThickness=(0,0,0,1) preserves Win11 DWM hardware rounded corners & drop shadow.
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
             CaptionHeight = 46,
-            CornerRadius = new CornerRadius(12),
-            GlassFrameThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            GlassFrameThickness = new Thickness(0, 0, 0, 1),
             ResizeBorderThickness = new Thickness(0),
             UseAeroCaptionButtons = false,
         });
 
         SourceInitialized += (_, _) => ThemeManager.ApplyWindowDwm(this);
-        PreviewKeyDown += OnDialogKeyDown;
+        // Bubbling KeyDown lets open ComboBox / TextBox handle Escape before closing the dialog.
+        KeyDown += OnDialogKeyDown;
+        Closed += OnDialogClosed;
 
         var root = new Border
         {
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
         };
         root.SetResourceReference(Border.BackgroundProperty, "BgBrush");
         root.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
@@ -115,7 +132,7 @@ public abstract class DialogWindow : Window
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            MaxHeight = Math.Max(220, maxHeight - 110),
+            MaxHeight = Math.Max(200, clampedMaxHeight - 120),
             Content = BodyPanel,
         };
         Grid.SetRow(scroller, 1);
@@ -128,28 +145,89 @@ public abstract class DialogWindow : Window
             HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(18, 10, 18, 14),
         };
-        var footerBorder = new Border
+        _footerBorder = new Border
         {
             BorderThickness = new Thickness(0, 1, 0, 0),
             Child = FooterPanel,
             Visibility = Visibility.Collapsed,
         };
-        footerBorder.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
-        Grid.SetRow(footerBorder, 2);
-        grid.Children.Add(footerBorder);
-        FooterPanel.LayoutUpdated += (_, _) =>
+        _footerBorder.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+        Grid.SetRow(_footerBorder, 2);
+        grid.Children.Add(_footerBorder);
+
+        // In-dialog floating toast overlay (never obscured behind modal dialog)
+        _toastText = new TextBlock
         {
-            var want = FooterPanel.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (footerBorder.Visibility != want) footerBorder.Visibility = want;
+            FontSize = 12.5,
+            FontWeight = FontWeights.Medium,
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = Math.Max(240, clampedWidth - 72),
         };
+        _toastText.SetResourceReference(TextBlock.ForegroundProperty, "InkBrush");
+
+        _toastBorder = new Border
+        {
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(14, 8, 14, 8),
+            Margin = new Thickness(16, 0, 16, 14),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Child = _toastText,
+        };
+        _toastBorder.SetResourceReference(Border.BackgroundProperty, "PanelBrush");
+        _toastBorder.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+        Grid.SetRow(_toastBorder, 1);
+        Grid.SetRowSpan(_toastBorder, 2);
+        grid.Children.Add(_toastBorder);
 
         root.Child = grid;
         Content = root;
+
+        if (toastSource is not null)
+            AttachToastSource(toastSource);
+    }
+
+    protected void AddFooterButton(UIElement element)
+    {
+        FooterPanel.Children.Add(element);
+        _footerBorder.Visibility = Visibility.Visible;
+    }
+
+    protected void AttachToastSource(MainViewModel vm)
+    {
+        if (_toastSource is not null)
+            _toastSource.PropertyChanged -= OnToastSourceChanged;
+        _toastSource = vm;
+        _toastSource.PropertyChanged += OnToastSourceChanged;
+    }
+
+    private void OnToastSourceChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(MainViewModel.ToastText) or nameof(MainViewModel.HasToast)))
+            return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            var text = _toastSource?.ToastText ?? "";
+            _toastText.Text = text;
+            _toastBorder.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        });
+    }
+
+    private void OnDialogClosed(object? sender, EventArgs e)
+    {
+        if (_toastSource is not null)
+        {
+            _toastSource.PropertyChanged -= OnToastSourceChanged;
+            _toastSource = null;
+        }
     }
 
     private void OnDialogKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
+        if (e.Key == Key.Escape && !e.Handled)
         {
             e.Handled = true;
             Close();

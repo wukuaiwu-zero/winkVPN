@@ -1,4 +1,6 @@
 using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 
 namespace WinkVPN.Windows.Platform;
@@ -17,6 +19,11 @@ public sealed class SingleInstancePipe : IDisposable
             var msg = Encoding.UTF8.GetBytes(showWindow ? "SHOW" : "PING");
             client.Write(msg, 0, msg.Length);
             client.Flush();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Pipe exists under another elevation token — an instance is already running.
             return true;
         }
         catch
@@ -45,10 +52,12 @@ public sealed class SingleInstancePipe : IDisposable
             {
                 try
                 {
-                    await using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                    await using var server = CreateServerStream();
                     await server.WaitForConnectionAsync(_cts.Token).ConfigureAwait(false);
+                    using var readCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+                    readCts.CancelAfter(TimeSpan.FromSeconds(1));
                     var buf = new byte[16];
-                    var n = await server.ReadAsync(buf, _cts.Token).ConfigureAwait(false);
+                    var n = await server.ReadAsync(buf, readCts.Token).ConfigureAwait(false);
                     if (n > 0)
                     {
                         var cmd = Encoding.UTF8.GetString(buf, 0, n).Trim();
@@ -58,7 +67,7 @@ public sealed class SingleInstancePipe : IDisposable
                 }
                 catch (OperationCanceledException)
                 {
-                    break;
+                    if (_cts.IsCancellationRequested) break;
                 }
                 catch
                 {
@@ -66,6 +75,32 @@ public sealed class SingleInstancePipe : IDisposable
                 }
             }
         });
+    }
+
+    private static NamedPipeServerStream CreateServerStream()
+    {
+        try
+        {
+            // Grant current user's SID ReadWrite so non-elevated launches can signal an elevated Admin instance.
+            var security = new PipeSecurity();
+            using var id = WindowsIdentity.GetCurrent();
+            var sid = id.User ?? new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
+            security.AddAccessRule(new PipeAccessRule(sid, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+            security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
+            return NamedPipeServerStreamAcl.Create(
+                PipeName,
+                PipeDirection.In,
+                1,
+                PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous,
+                0,
+                0,
+                security);
+        }
+        catch
+        {
+            return new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        }
     }
 
     public void Dispose()

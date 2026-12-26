@@ -1,25 +1,31 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using WinkVPN.Core.Models;
+using WinkVPN.Windows.Platform;
 using WinkVPN.Windows.Themes;
 using WinkVPN.Windows.ViewModels;
 using WinkVPN.Windows.Views.Dialogs;
 using Button = System.Windows.Controls.Button;
-using Clipboard = System.Windows.Clipboard;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 
 namespace WinkVPN.Windows;
 
 public partial class MainWindow : Window
 {
+    private const int SM_CXSIZEFRAME = 32;
+    private const int SM_CXPADDEDBORDER = 92;
+
     private static readonly TimeSpan ActivePollInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan IdlePollInterval = TimeSpan.FromSeconds(3);
 
     private readonly MainViewModel _vm;
     private readonly Func<int> _getListeningPort;
+    private readonly Func<bool> _isLanAccessible;
     private readonly Action _requestExit;
     private readonly Action<bool, string> _onStatusPolled;
     private readonly DispatcherTimer _pollTimer;
@@ -33,23 +39,37 @@ public partial class MainWindow : Window
     public MainWindow(
         MainViewModel vm,
         Func<int> getListeningPort,
+        Func<bool> isLanAccessible,
         Action requestExit,
         Action<bool, string> onStatusPolled)
     {
         _vm = vm;
         _getListeningPort = getListeningPort;
+        _isLanAccessible = isLanAccessible;
         _requestExit = requestExit;
         _onStatusPolled = onStatusPolled;
 
         InitializeComponent();
+
+        // Clamp initial window size to screen work area on 1080p@150% / 768p laptops.
+        var wa = SystemParameters.WorkArea;
+        if (wa.Height > 300) Height = Math.Min(Height, wa.Height - 32);
+        if (wa.Width > 400) Width = Math.Min(Width, wa.Width - 32);
+
         DataContext = _vm;
 
-        SourceInitialized += (_, _) => ThemeManager.ApplyWindowDwm(this);
+        SourceInitialized += (_, _) =>
+        {
+            ThemeManager.ApplyWindowDwm(this);
+            UpdateMaximizedBounds();
+        };
         StateChanged += (_, _) =>
         {
             UpdateMaxRestoreGlyph();
+            UpdateMaximizedBounds();
             UpdatePollingState();
         };
+        DpiChanged += (_, _) => UpdateMaximizedBounds();
         IsVisibleChanged += (_, _) => UpdatePollingState();
         PreviewKeyDown += OnWindowKeyDown;
 
@@ -115,6 +135,42 @@ public partial class MainWindow : Window
         });
     }
 
+    /// <summary>
+    /// Compensates for Windows WindowChrome outward maximize overhang (~7-8 DIPs)
+    /// so the titlebar, close button, and borders are never clipped when maximized.
+    /// </summary>
+    private void UpdateMaximizedBounds()
+    {
+        if (WindowState == WindowState.Maximized)
+        {
+            var pad = GetResizeFrameDip();
+            WindowRootBorder.Padding = new Thickness(pad);
+            WindowRootBorder.BorderThickness = new Thickness(0);
+        }
+        else
+        {
+            WindowRootBorder.Padding = new Thickness(0);
+            WindowRootBorder.BorderThickness = new Thickness(1);
+        }
+    }
+
+    private double GetResizeFrameDip()
+    {
+        try
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var dpiInfo = VisualTreeHelper.GetDpi(this);
+                var dpi = (uint)Math.Max(96, Math.Round(dpiInfo.PixelsPerInchX));
+                var px = NativeMethods.GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi)
+                       + NativeMethods.GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                if (px > 0) return px / Math.Max(1.0, dpiInfo.DpiScaleX);
+            }
+        }
+        catch { }
+        return 7.0;
+    }
+
     private void UpdatePollingState()
     {
         if (_allowExit || !IsVisible || WindowState == WindowState.Minimized)
@@ -128,10 +184,6 @@ public partial class MainWindow : Window
         if (!_pollTimer.IsEnabled) _pollTimer.Start();
     }
 
-    /// <summary>
-    /// Fetches gateway/network/process status off the UI thread so WPF stays 60fps-responsive
-    /// and never stalls on Win32 IP Helper / process / registry checks.
-    /// </summary>
     private async Task PollAsync()
     {
         if (_allowExit) return;
@@ -200,6 +252,16 @@ public partial class MainWindow : Window
             OpenSettings(focusIp: false);
             e.Handled = true;
         }
+        else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (!_vm.Expanded) _vm.Expanded = true;
+            Dispatcher.InvokeAsync(() =>
+            {
+                SearchBox.Focus();
+                SearchBox.SelectAll();
+            });
+            e.Handled = true;
+        }
     }
 
     // --- Window Chrome Buttons ---
@@ -238,8 +300,9 @@ public partial class MainWindow : Window
     {
         if (sender is Button { Tag: KeyValueRow row } && !string.IsNullOrEmpty(row.Value) && row.Value != "—")
         {
-            Clipboard.SetText(row.Value);
-            _vm.ShowToast($"已复制 {row.Key}：{row.Value}");
+            _vm.ShowToast(UiClipboard.TryCopy(row.Value)
+                ? $"已复制 {row.Key}：{row.Value}"
+                : "剪贴板被占用，请重试");
         }
     }
 
@@ -253,7 +316,10 @@ public partial class MainWindow : Window
     {
         if (_suppressDownloadSync) return;
         if (LiveDownloadCombo.SelectedItem is string tag && !string.IsNullOrEmpty(tag) && tag != _vm.SelectedDownloadTag)
-            await _vm.SelectNodeAsync(tag, download: true);
+        {
+            var ok = await _vm.SelectNodeAsync(tag, download: true);
+            if (!ok) SyncDownloadCombo();
+        }
     }
 
     // --- Node Table Actions ---
@@ -272,7 +338,7 @@ public partial class MainWindow : Window
         if (sender is Button { Tag: string tag })
         {
             var node = _vm.Status.Nodes.FirstOrDefault(n => n.Tag == tag);
-            if (node is not null) await _vm.MeasureNodesAsync([node]);
+            if (node is not null) await _vm.ProbeSingleNodeAsync(node);
         }
     }
 
@@ -287,14 +353,16 @@ public partial class MainWindow : Window
     private void OnOpenSettingsClick(object sender, RoutedEventArgs e) => OpenSettings(focusIp: false);
     private void OnEditIpClick(object sender, RoutedEventArgs e) => OpenSettings(focusIp: true);
     private void OnOpenThemesClick(object sender, RoutedEventArgs e) => ShowModal(new ThemeDialog(_vm));
-    private void OnOpenRemoteClick(object sender, RoutedEventArgs e) => ShowModal(new RemoteDialog(_vm, _getListeningPort()));
-    private void OnOpenDiagnosisClick(object sender, RoutedEventArgs e) => ShowModal(new DiagnosisDialog(_vm, () => OnOpenGuideClick(this, new RoutedEventArgs()), OpenLogs));
-    private void OnOpenGuideClick(object sender, RoutedEventArgs e) => ShowModal(new GuideDialog(_vm, () => OpenSettings(focusIp: false)));
+    private void OnOpenRemoteClick(object sender, RoutedEventArgs e) => ShowModal(new RemoteDialog(_vm, _getListeningPort(), _isLanAccessible()));
+    private void OnOpenDiagnosisClick(object sender, RoutedEventArgs e) =>
+        ShowModal(new DiagnosisDialog(_vm, () => Dispatcher.InvokeAsync(() => OnOpenGuideClick(this, new RoutedEventArgs())), () => Dispatcher.InvokeAsync(OpenLogs)));
+    private void OnOpenGuideClick(object sender, RoutedEventArgs e) =>
+        ShowModal(new GuideDialog(_vm, () => Dispatcher.InvokeAsync(() => OpenSettings(focusIp: false))));
     private void OnOpenRecommendClick(object sender, RoutedEventArgs e) => ShowModal(new RecommendDialog(_vm));
     private void OnOpenReportsClick(object sender, RoutedEventArgs e) => ShowModal(new ReportsDialog(_vm));
 
     private void OpenSettings(bool focusIp) =>
-        ShowModal(new SettingsDialog(_vm, OpenLogs, _requestExit, focusIp));
+        ShowModal(new SettingsDialog(_vm, () => Dispatcher.InvokeAsync(OpenLogs), () => Dispatcher.InvokeAsync(_requestExit), focusIp));
 
     private void OpenLogs() => ShowModal(new LogsDialog(_vm));
 

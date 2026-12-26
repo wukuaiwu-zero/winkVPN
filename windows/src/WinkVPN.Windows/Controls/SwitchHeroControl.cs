@@ -48,11 +48,19 @@ public sealed class SwitchHeroControl : FrameworkElement
 
     public SwitchHeroControl()
     {
+        ClipToBounds = true;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e) => ThemeManager.ThemeChanged += OnThemeChanged;
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        ThemeManager.ThemeChanged -= OnThemeChanged;
+        ThemeManager.ThemeChanged += OnThemeChanged;
+        _cachedSpec = null;
+        InvalidateVisual();
+    }
+
     private void OnUnloaded(object sender, RoutedEventArgs e) => ThemeManager.ThemeChanged -= OnThemeChanged;
 
     private void OnThemeChanged(ThemeSpec _)

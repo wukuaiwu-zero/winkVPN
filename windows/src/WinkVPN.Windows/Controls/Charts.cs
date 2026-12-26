@@ -37,7 +37,14 @@ public sealed class ThroughputChartControl : FrameworkElement
         Unloaded += OnUnloaded;
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e) => ThemeManager.ThemeChanged += OnThemeChanged;
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        ThemeManager.ThemeChanged -= OnThemeChanged;
+        ThemeManager.ThemeChanged += OnThemeChanged;
+        _cachedSpec = null;
+        InvalidateVisual();
+    }
+
     private void OnUnloaded(object sender, RoutedEventArgs e) => ThemeManager.ThemeChanged -= OnThemeChanged;
 
     private void OnThemeChanged(ThemeSpec _)
@@ -198,6 +205,7 @@ public sealed class LinkSparklineControl : FrameworkElement
 
     private ThemeSpec? _cachedSpec;
     private Pen? _rttPen;
+    private System.Windows.Media.Brush? _rttBrush;
     private Pen? _lossPen;
 
     public LinkSparklineControl()
@@ -206,7 +214,14 @@ public sealed class LinkSparklineControl : FrameworkElement
         Unloaded += OnUnloaded;
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e) => ThemeManager.ThemeChanged += OnThemeChanged;
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        ThemeManager.ThemeChanged -= OnThemeChanged;
+        ThemeManager.ThemeChanged += OnThemeChanged;
+        _cachedSpec = null;
+        InvalidateVisual();
+    }
+
     private void OnUnloaded(object sender, RoutedEventArgs e) => ThemeManager.ThemeChanged -= OnThemeChanged;
 
     private void OnThemeChanged(ThemeSpec _)
@@ -221,7 +236,8 @@ public sealed class LinkSparklineControl : FrameworkElement
         _cachedSpec = spec;
 
         _lossPen = Freeze(new Pen(Freeze(new SolidColorBrush(ThemeManager.ParseColor(spec.Danger))), 1.2) { DashStyle = DashStyles.Dot });
-        _rttPen = Freeze(new Pen(Freeze(new SolidColorBrush(ThemeManager.ParseColor(spec.Ok))), 1.8) { LineJoin = PenLineJoin.Round });
+        _rttBrush = Freeze(new SolidColorBrush(ThemeManager.ParseColor(spec.Ok)));
+        _rttPen = Freeze(new Pen(_rttBrush, 1.8) { LineJoin = PenLineJoin.Round });
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -244,17 +260,28 @@ public sealed class LinkSparklineControl : FrameworkElement
         var plotH = h - 6;
 
         var rttGeo = new StreamGeometry();
+        List<Point>? isolatedPoints = null;
         using (var g = rttGeo.Open())
         {
             var started = false;
+            var runLen = 0;
+            Point lastPt = default;
             for (var i = 0; i < pts.Count; i++)
             {
-                if (!pts[i].Ok) { started = false; continue; }
-                var x = i * step;
+                if (!pts[i].Ok)
+                {
+                    if (runLen == 1) (isolatedPoints ??= []).Add(lastPt);
+                    started = false;
+                    runLen = 0;
+                    continue;
+                }
+                var x = pts.Count == 1 ? w * 0.5 : i * step;
                 var y = h - 3 - Math.Clamp(pts[i].RttMs * invPeak, 0, 1) * plotH;
-                if (!started) { g.BeginFigure(new Point(x, y), false, false); started = true; }
-                else g.LineTo(new Point(x, y), true, true);
+                lastPt = new Point(x, y);
+                if (!started) { g.BeginFigure(lastPt, false, false); started = true; runLen = 1; }
+                else { g.LineTo(lastPt, true, true); runLen++; }
             }
+            if (runLen == 1) (isolatedPoints ??= []).Add(lastPt);
         }
         rttGeo.Freeze();
 
@@ -263,7 +290,7 @@ public sealed class LinkSparklineControl : FrameworkElement
         {
             for (var i = 0; i < pts.Count; i++)
             {
-                var x = i * step;
+                var x = pts.Count == 1 ? w * 0.5 : i * step;
                 var y = h - 3 - Math.Clamp(pts[i].LossRate * 0.01, 0, 1) * plotH;
                 if (i == 0) g.BeginFigure(new Point(x, y), false, false);
                 else g.LineTo(new Point(x, y), true, true);
@@ -273,6 +300,11 @@ public sealed class LinkSparklineControl : FrameworkElement
 
         dc.DrawGeometry(null, _lossPen, lossGeo);
         dc.DrawGeometry(null, _rttPen, rttGeo);
+        if (isolatedPoints is not null)
+        {
+            foreach (var p in isolatedPoints)
+                dc.DrawEllipse(_rttBrush, null, p, 2.2, 2.2);
+        }
     }
 
     private static T Freeze<T>(T freezable) where T : Freezable

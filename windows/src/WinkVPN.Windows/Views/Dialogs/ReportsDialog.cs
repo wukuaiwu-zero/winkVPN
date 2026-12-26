@@ -8,7 +8,7 @@ namespace WinkVPN.Windows.Views.Dialogs;
 public sealed class ReportsDialog : DialogWindow
 {
     public ReportsDialog(MainViewModel vm)
-        : base("加速记录", "最近 20 次本机运行统计", width: 580, maxHeight: 700)
+        : base("加速记录", "最近 20 次本机运行统计", width: 580, maxHeight: 700, toastSource: vm)
     {
         BodyPanel.Children.Add(MakeHint("下载均速按有持续增量的采样时段计算，探测指标取该线路最后 10 个样本。实际游戏体验请在主机确认。", topMargin: 0, bottomMargin: 10));
 
@@ -19,7 +19,8 @@ public sealed class ReportsDialog : DialogWindow
             return;
         }
 
-        foreach (var s in sessions.AsEnumerable().Reverse())
+        // Order explicitly newest-first (WinkController prepends index 0, but ordering by timestamp guarantees it).
+        foreach (var s in sessions.OrderByDescending(x => x.At))
         {
             var cardStack = new StackPanel();
             var dt = s.At > 0

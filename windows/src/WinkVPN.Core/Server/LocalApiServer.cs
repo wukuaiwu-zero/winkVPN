@@ -58,8 +58,7 @@ public sealed class LocalApiServer : IAsyncDisposable
             var remoteIp = NormalizeIp(ctx.Connection.RemoteIpAddress);
             if (remoteIp is null || !IsLanIp(remoteIp))
             {
-                ctx.Response.StatusCode = 403;
-                await ctx.Response.WriteAsync("Forbidden: LAN access only", ct);
+                await WriteErrorAsync(ctx, 403, "仅允许局域网设备访问");
                 return;
             }
 
@@ -141,7 +140,7 @@ public sealed class LocalApiServer : IAsyncDisposable
 
         app.MapPost("/api/remote", async ctx =>
         {
-            var doc = await ReadJsonDocAsync(ctx, 4096);
+            using var doc = await ReadJsonDocAsync(ctx, 4096);
             var approve = GetStr(doc, "approve");
             var revoke = GetStr(doc, "revoke");
             await WriteJsonAsync(ctx, 200, ctrl.UpdateRemoteAccess(approve, revoke));
@@ -149,7 +148,7 @@ public sealed class LocalApiServer : IAsyncDisposable
 
         app.MapPost("/api/sub/update", async ctx =>
         {
-            var doc = await ReadJsonDocAsync(ctx, 16384);
+            using var doc = await ReadJsonDocAsync(ctx, 16384);
             var status = await ctrl.UpdateSubscriptionAsync(GetStr(doc, "sub_url"), ctx.RequestAborted);
             await WriteJsonAsync(ctx, 200, status);
         });
@@ -168,7 +167,7 @@ public sealed class LocalApiServer : IAsyncDisposable
 
         app.MapPost("/api/boost/quick-start", async ctx =>
         {
-            var doc = await ReadJsonDocAsync(ctx, 16384);
+            using var doc = await ReadJsonDocAsync(ctx, 16384);
             var tag = GetStr(doc, "tag") ?? "";
             var expected = doc.RootElement.TryGetProperty("expected", out var expEl)
                 ? JsonSerializer.Deserialize<QuickConfig>(expEl.GetRawText(), WinkJson.Compact) ?? new QuickConfig()
@@ -179,7 +178,7 @@ public sealed class LocalApiServer : IAsyncDisposable
 
         app.MapPost("/api/node/select", async ctx =>
         {
-            var doc = await ReadJsonDocAsync(ctx, 4096);
+            using var doc = await ReadJsonDocAsync(ctx, 4096);
             var tag = GetStr(doc, "tag")?.Trim() ?? "";
             if (string.IsNullOrEmpty(tag)) throw new WinkApiException(400, "节点名称不能为空");
             var download = GetBool(doc, "download") ?? false;
@@ -209,7 +208,7 @@ public sealed class LocalApiServer : IAsyncDisposable
 
         app.MapPost("/api/node/smart-select", async ctx =>
         {
-            var doc = await ReadJsonDocAsync(ctx, 16384);
+            using var doc = await ReadJsonDocAsync(ctx, 16384);
             var scene = GetStr(doc, "scene") ?? "";
             var quick = GetBool(doc, "quick") ?? false;
             var tags = new List<string>();
@@ -226,7 +225,7 @@ public sealed class LocalApiServer : IAsyncDisposable
 
         app.MapPost("/api/settings", async ctx =>
         {
-            var doc = await ReadJsonDocAsync(ctx, 32768);
+            using var doc = await ReadJsonDocAsync(ctx, 32768);
             var root = doc.RootElement;
             var req = new SettingsUpdateRequest
             {
@@ -255,7 +254,7 @@ public sealed class LocalApiServer : IAsyncDisposable
 
         app.MapPost("/api/automation", async ctx =>
         {
-            var doc = await ReadJsonDocAsync(ctx, 2048);
+            using var doc = await ReadJsonDocAsync(ctx, 2048);
             foreach (var prop in doc.RootElement.EnumerateObject())
             {
                 if (prop.Name is not ("stop_idle" or "on_connect"))
@@ -272,7 +271,7 @@ public sealed class LocalApiServer : IAsyncDisposable
 
         app.MapPost("/api/automation/download", async ctx =>
         {
-            var doc = await ReadJsonDocAsync(ctx, 1024);
+            using var doc = await ReadJsonDocAsync(ctx, 1024);
             var startedAt = GetLong(doc, "started_at") ?? 0;
             var arm = GetBool(doc, "arm") ?? false;
             var notified = GetBool(doc, "notified") ?? false;
@@ -282,7 +281,7 @@ public sealed class LocalApiServer : IAsyncDisposable
 
         app.MapPost("/api/automation/cancel", async ctx =>
         {
-            var doc = await ReadJsonDocAsync(ctx, 1024);
+            using var doc = await ReadJsonDocAsync(ctx, 1024);
             var startedAt = GetLong(doc, "started_at") ?? 0;
             var status = await ctrl.CancelIdleAsync(startedAt, ctx.RequestAborted);
             await WriteJsonAsync(ctx, 200, status);
@@ -304,7 +303,7 @@ public sealed class LocalApiServer : IAsyncDisposable
 
         app.MapPost("/api/autostart", async ctx =>
         {
-            var doc = await ReadJsonDocAsync(ctx, 1024);
+            using var doc = await ReadJsonDocAsync(ctx, 1024);
             var enabled = GetBool(doc, "enabled") ?? false;
             await WriteJsonAsync(ctx, 200, ctrl.SetAutoStart(enabled));
         });
@@ -330,7 +329,7 @@ public sealed class LocalApiServer : IAsyncDisposable
 
         app.MapPost("/api/power", async ctx =>
         {
-            var doc = await ReadJsonDocAsync(ctx, 1024);
+            using var doc = await ReadJsonDocAsync(ctx, 1024);
             var action = GetStr(doc, "action") ?? "";
             if (action == "stop-and-sleep")
             {
@@ -486,9 +485,17 @@ function render(s){
   const c=s.console;
   $('rates').textContent=s.running?('主机下行 '+fmt(c?.down_bps||0)+' · 上行 '+fmt(c?.up_bps||0)+(s.health?.rtt_ms?' · RTT '+s.health.rtt_ms+'ms':'')):'点击下方按钮启动或切换线路';
   const sel=$('nodeSel');
-  if(sel.dataset.n!==String((s.nodes||[]).length)){
-    sel.innerHTML=(s.nodes||[]).map(n=>`<option value="${n.tag.replace(/"/g,'&quot;')}">${n.tag} (${n.region})</option>`).join('');
-    sel.dataset.n=String((s.nodes||[]).length);
+  const nodes=s.nodes||[];
+  const sig=nodes.map(n=>n.tag+'\x1f'+n.region).join('\x1e');
+  if(sel.dataset.sig!==sig){
+    sel.textContent='';
+    for(const n of nodes){
+      const opt=document.createElement('option');
+      opt.value=n.tag;
+      opt.textContent=n.tag+' ('+n.region+')';
+      sel.appendChild(opt);
+    }
+    sel.dataset.sig=sig;
   }
   sel.value=s.selected_tag||'';
   $('toggleBtn').disabled=false;
@@ -498,7 +505,14 @@ async function poll(){try{render(await call('status'));}catch(e){$('msg').textCo
 $('toggleBtn').onclick=async()=>{try{render(await call(cur?.running?'boost/stop':'boost/start',{}));}catch(e){$('msg').textContent=e.message;}};
 $('nodeSel').onchange=async()=>{try{render(await call('node/select',{tag:$('nodeSel').value}));}catch(e){$('msg').textContent=e.message;}};
 $('natBtn').onclick=async()=>{try{const s=await call('node/test-nat',{});render(s);$('msg').textContent=s.nat?(s.nat.label+' · '+s.nat.detail):'';}catch(e){$('msg').textContent=e.message;}};
-async function pwr(a){if(a!=='cancel-shutdown'&&!confirm('确认执行电源操作？'))return;try{await call('power',{action:a});$('msg').textContent='已发送指令';}catch(e){$('msg').textContent=e.message;}}
+async function pwr(a){
+  if(a!=='cancel-shutdown'&&!confirm('确认执行电源操作？'))return;
+  try{
+    if(a==='sleep'&&cur?.running&&cur.started_at){await call('power',{action:'stop-and-sleep',started_at:cur.started_at});}
+    else{await call('power',{action:a});}
+    $('msg').textContent='已发送指令';
+  }catch(e){$('msg').textContent=e.message;}
+}
 poll();setInterval(poll,2000);
 </script>
 </body>

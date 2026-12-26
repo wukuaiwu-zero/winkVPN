@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using WinkVPN.Core.Server;
 using WinkVPN.Windows.Themes;
@@ -12,14 +13,15 @@ namespace WinkVPN.Windows.Views.Dialogs;
 public sealed class ThemeDialog : DialogWindow
 {
     private readonly MainViewModel _vm;
-    private readonly WrapPanel _grid = new() { Orientation = Orientation.Horizontal };
+    private readonly UniformGrid _grid = new() { Columns = 2 };
+    private int _saveVersion;
 
     public ThemeDialog(MainViewModel vm)
-        : base("选择主题", "纯原生 WPF 实时换肤", width: 560, maxHeight: 620)
+        : base("选择主题", "纯原生 WPF 实时换肤", width: 560, maxHeight: 620, toastSource: vm)
     {
         _vm = vm;
         BodyPanel.Children.Add(_grid);
-        BodyPanel.Children.Add(MakeHint("主题偏好保存在本地 settings.json，与 Win11 DWM 标题栏自动同步。", topMargin: 10, bottomMargin: 0));
+        BodyPanel.Children.Add(MakeHint("主题偏好保存在本地 settings.json，与 Win11 DWM 标题栏及托盘菜单自动同步。", topMargin: 10, bottomMargin: 0));
         BuildChoices();
     }
 
@@ -28,7 +30,6 @@ public sealed class ThemeDialog : DialogWindow
         _grid.Children.Clear();
         var current = ThemeManager.CurrentThemeKey;
 
-        // System auto option
         _grid.Children.Add(MakeThemeTile("system", "跟随系统", "自动匹配 Windows 深浅色",
             ["#121D2C", "#F5F6FB", "#5BE6C8", "#484AD1"], current == "system"));
 
@@ -45,7 +46,7 @@ public sealed class ThemeDialog : DialogWindow
         var swatchRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         foreach (var hex in swatches)
         {
-            swatchRow.Children.Add(new Border
+            var dot = new Border
             {
                 Width = 16,
                 Height = 16,
@@ -53,8 +54,9 @@ public sealed class ThemeDialog : DialogWindow
                 Margin = new Thickness(0, 0, 6, 0),
                 Background = new SolidColorBrush(ThemeManager.ParseColor(hex)),
                 BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(80, 255, 255, 255)),
-            });
+            };
+            dot.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+            swatchRow.Children.Add(dot);
         }
         inner.Children.Add(swatchRow);
 
@@ -79,8 +81,7 @@ public sealed class ThemeDialog : DialogWindow
 
         var btn = new Button
         {
-            Width = 248,
-            Margin = new Thickness(0, 0, 10, 10),
+            Margin = new Thickness(4),
             Content = inner,
             HorizontalContentAlignment = System.Windows.HorizontalAlignment.Left,
         };
@@ -93,12 +94,14 @@ public sealed class ThemeDialog : DialogWindow
 
         btn.Click += async (_, _) =>
         {
+            var ver = Interlocked.Increment(ref _saveVersion);
             ThemeManager.Apply(key);
             BuildChoices();
             try
             {
-                await _vm.Controller.UpdateSettingsAsync(new SettingsUpdateRequest { Theme = key }, isLocal: true);
-                _vm.RefreshStatus();
+                var updated = await _vm.Controller.UpdateSettingsAsync(new SettingsUpdateRequest { Theme = key }, isLocal: true);
+                if (Volatile.Read(ref _saveVersion) == ver)
+                    _vm.ApplyStatus(updated);
             }
             catch (Exception ex)
             {

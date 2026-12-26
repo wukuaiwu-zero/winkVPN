@@ -39,58 +39,6 @@ public sealed class BoolToActiveTagConverter : IValueConverter
         throw new NotSupportedException();
 }
 
-public sealed class SelectedNodeBorderBrushConverter : IValueConverter
-{
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        var selected = value is bool b && b;
-        var res = System.Windows.Application.Current?.Resources;
-        if (res is null) return Brushes.Transparent;
-        return selected
-            ? (res["AccentBrush"] as Brush ?? Brushes.Teal)
-            : (res["LineBrush"] as Brush ?? Brushes.Gray);
-    }
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        throw new NotSupportedException();
-}
-
-public sealed class SelectedNodeBgConverter : IValueConverter
-{
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        var selected = value is bool b && b;
-        var res = System.Windows.Application.Current?.Resources;
-        if (res is null) return Brushes.Transparent;
-        return selected
-            ? (res["AccentTintBrush"] as Brush ?? Brushes.Transparent)
-            : (res["PanelAltBrush"] as Brush ?? Brushes.Transparent);
-    }
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        throw new NotSupportedException();
-}
-
-public sealed class DelayStateBrushConverter : IValueConverter
-{
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        var state = value as string ?? "idle";
-        var res = System.Windows.Application.Current?.Resources;
-        if (res is null) return Brushes.Gray;
-        return state switch
-        {
-            "ok" => res["OkBrush"] as Brush ?? Brushes.MediumAquamarine,
-            "error" => res["DangerBrush"] as Brush ?? Brushes.IndianRed,
-            "pending" => res["WarnBrush"] as Brush ?? Brushes.Goldenrod,
-            _ => res["DimBrush"] as Brush ?? Brushes.Gray,
-        };
-    }
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        throw new NotSupportedException();
-}
-
 public sealed class NoticeBgConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)

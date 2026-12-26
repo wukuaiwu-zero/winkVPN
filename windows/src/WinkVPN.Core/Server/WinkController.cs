@@ -478,6 +478,10 @@ public sealed class WinkController
                 if (_runner.DoneTask == doneTask && _activeLan is not null)
                     CleanupLocked();
             }
+            catch (Exception ex)
+            {
+                _runner.AppendLog($"[WinkVPN] 异常退出后清理网络失败: {ex.Message}");
+            }
             finally
             {
                 _ops.Release();
@@ -701,6 +705,9 @@ public sealed class WinkController
                 throw new WinkApiException(403, "请在电脑上确认主机");
 
             var customIp = body.HasCustomSwitchIp ? (body.CustomSwitchIp ?? "").Trim() : null;
+            if (!isLocal && (body.HasCustomSwitchIp || !string.IsNullOrEmpty(body.ConsoleMac)))
+                throw new WinkApiException(403, "主机 IP 与设备绑定仅允许在电脑端修改");
+
             if (customIp is not null)
             {
                 NetInfo info;
@@ -727,7 +734,10 @@ public sealed class WinkController
                 if (body.Favorites is not null) s.Favorites = [.. body.Favorites];
                 if (!string.IsNullOrEmpty(body.Mode)) s.Mode = body.Mode;
                 if (!string.IsNullOrEmpty(body.Theme)) s.Theme = body.Theme;
-                if (customIp is not null)
+                if (!isLocal && (body.HasCustomSwitchIp || !string.IsNullOrEmpty(body.ConsoleMac)))
+                throw new WinkApiException(403, "主机 IP 与设备绑定仅允许在电脑端修改");
+
+            if (customIp is not null)
                 {
                     if (!string.IsNullOrEmpty(consoleMac) || s.CustomSwitchIp != customIp)
                     {
@@ -1334,6 +1344,7 @@ public sealed class WinkController
 
     public RemoteAccessState UpdateRemoteAccess(string? approve, string? revoke)
     {
+        RemoteAccessState result;
         lock (_mu)
         {
             var app = approve ?? "";
@@ -1353,13 +1364,14 @@ public sealed class WinkController
             if (string.IsNullOrEmpty(rev))
                 _pendingRemoteIp = "";
 
-            NotifyStateChanged();
-            return new RemoteAccessState
+            result = new RemoteAccessState
             {
                 Pending = _pendingRemoteIp,
-                Trusted = [.. (_store.Get().TrustedIps ?? [])],
+                Trusted = [.. (_store.GetSnapshot().Settings.TrustedIps ?? [])],
             };
         }
+        NotifyStateChanged();
+        return result;
     }
 
     public void SetPendingRemoteIp(string host)
@@ -1829,8 +1841,9 @@ public sealed class WinkController
 
     public static bool QuietConsole(DateTimeOffset now, ConsoleStats? s, HealthSnapshot? h)
     {
+        var healthOk = h is not null && (h.State == "good" || (h.Source == "http" && h.State == "warn"));
         if (s is null || !s.Seen || s.History.Count == 0 || s.Active != 0 || s.LastUdp > 0 || s.MatchPinned
-            || h is null || h.State != "good" || h.History.Count == 0)
+            || !healthOk || h!.History.Count == 0)
             return false;
 
         var healthAge = now - DateTimeOffset.FromUnixTimeMilliseconds(h.History[^1].At);

@@ -84,6 +84,30 @@ public static class ThemeManager
     public static ThemeSpec ActiveSpec { get; private set; } = AllThemes[0];
 
     public static event Action<ThemeSpec>? ThemeChanged;
+    private static bool _systemHooked;
+
+    public static void EnsureSystemThemeListener()
+    {
+        if (_systemHooked || !RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
+        _systemHooked = true;
+        try { SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged; } catch { }
+    }
+
+    public static void Shutdown()
+    {
+        if (!_systemHooked) return;
+        _systemHooked = false;
+        try { SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged; } catch { }
+    }
+
+    private static void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category != UserPreferenceCategory.General || CurrentThemeKey != "system") return;
+        System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
+        {
+            if (CurrentThemeKey == "system") Apply("system");
+        });
+    }
 
     public static ThemeSpec Resolve(string? key)
     {

@@ -8,6 +8,7 @@ public sealed class HealthMonitor : IDisposable
     private readonly object _lock = new();
     private readonly HealthSnapshot _health;
     private readonly CancellationTokenSource _cts = new();
+    private int _stopped;
 
     private HealthMonitor(string tag, bool hasRelay)
     {
@@ -69,83 +70,98 @@ public sealed class HealthMonitor : IDisposable
         var hasRelay = !string.IsNullOrEmpty(relayHost) && relayPort > 0;
         var monitor = new HealthMonitor(tag, hasRelay);
         var doneTask = runner.DoneTask;
+        // Capture token synchronously before launching tasks so Stop/Dispose never races with _cts.Token.
+        var ct = monitor._cts.Token;
 
+        // Cancelable doneTask watcher — exits cleanly when monitor is replaced during node switch.
         _ = Task.Run(async () =>
         {
-            try { await doneTask.ConfigureAwait(false); } catch { }
+            try { await doneTask.WaitAsync(ct).ConfigureAwait(false); } catch { }
             monitor.Stop();
         });
 
         _ = Task.Run(async () =>
         {
-            var ct = monitor._cts.Token;
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(4));
-            for (var i = 0; !ct.IsCancellationRequested; i++)
+            try
             {
-                using var sampleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                sampleCts.CancelAfter(3200);
-
-                var httpDue = !hasRelay || i % 5 == 0;
-                var delay = 0;
-                long ms = 0;
-                var ok = false;
-
-                Task? httpTask = null;
-                if (httpDue)
+                using var timer = new PeriodicTimer(TimeSpan.FromSeconds(4));
+                for (var i = 0; !ct.IsCancellationRequested; i++)
                 {
-                    httpTask = Task.Run(async () =>
+                    CancellationTokenSource sampleCts;
+                    try { sampleCts = CancellationTokenSource.CreateLinkedTokenSource(ct); }
+                    catch (ObjectDisposedException) { break; }
+
+                    using (sampleCts)
                     {
-                        try { delay = await runner.TestDelayAsync(tag, sampleCts.Token).ConfigureAwait(false); }
-                        catch { delay = 0; }
-                    }, sampleCts.Token);
-                }
+                        sampleCts.CancelAfter(3200);
 
-                if (hasRelay)
-                {
+                        var httpDue = !hasRelay || i % 5 == 0;
+                        var delay = 0;
+                        long ms = 0;
+                        var ok = false;
+
+                        Task? httpTask = null;
+                        if (httpDue)
+                        {
+                            httpTask = Task.Run(async () =>
+                            {
+                                try { delay = await runner.TestDelayAsync(tag, sampleCts.Token).ConfigureAwait(false); }
+                                catch { delay = 0; }
+                            }, sampleCts.Token);
+                        }
+
+                        if (hasRelay)
+                        {
+                            try
+                            {
+                                ms = await StunProber.QuickRttAsync(relayHost!, relayPort, StunProber.DefaultServers[i % 2], sampleCts.Token).ConfigureAwait(false);
+                                ok = ms > 0;
+                            }
+                            catch
+                            {
+                                ms = 0;
+                                ok = false;
+                            }
+                        }
+
+                        if (httpTask is not null)
+                        {
+                            try { await httpTask.ConfigureAwait(false); } catch { }
+                        }
+
+                        if (ct.IsCancellationRequested) break;
+
+                        if (!hasRelay)
+                        {
+                            ms = delay;
+                            ok = delay > 0;
+                        }
+
+                        int bad;
+                        lock (monitor._lock)
+                        {
+                            if (httpDue) monitor._health.HttpMs = delay;
+                            RecordSample(monitor._health, DateTimeOffset.UtcNow, ms, ok);
+                            bad = monitor._health.BadStreak;
+                        }
+
+                        if (hasRelay && bad >= 3 && onDegraded is not null)
+                            onDegraded(monitor);
+                    }
+
                     try
                     {
-                        ms = await StunProber.QuickRttAsync(relayHost!, relayPort, StunProber.DefaultServers[i % 2], sampleCts.Token).ConfigureAwait(false);
-                        ok = ms > 0;
+                        if (!await timer.WaitForNextTickAsync(ct).ConfigureAwait(false)) break;
                     }
-                    catch
+                    catch (OperationCanceledException)
                     {
-                        ms = 0;
-                        ok = false;
+                        break;
                     }
                 }
-
-                if (httpTask is not null)
-                {
-                    try { await httpTask.ConfigureAwait(false); } catch { }
-                }
-
-                if (ct.IsCancellationRequested) break;
-
-                if (!hasRelay)
-                {
-                    ms = delay;
-                    ok = delay > 0;
-                }
-
-                int bad;
-                lock (monitor._lock)
-                {
-                    if (httpDue) monitor._health.HttpMs = delay;
-                    RecordSample(monitor._health, DateTimeOffset.UtcNow, ms, ok);
-                    bad = monitor._health.BadStreak;
-                }
-
-                if (hasRelay && bad >= 3 && onDegraded is not null)
-                    onDegraded(monitor);
-
-                try
-                {
-                    if (!await timer.WaitForNextTickAsync(ct).ConfigureAwait(false)) break;
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
+            }
+            finally
+            {
+                monitor._cts.Dispose();
             }
         });
 
@@ -162,12 +178,10 @@ public sealed class HealthMonitor : IDisposable
 
     public void Stop()
     {
+        if (Interlocked.Exchange(ref _stopped, 1) != 0) return;
         try { _cts.Cancel(); } catch { }
     }
 
-    public void Dispose()
-    {
-        Stop();
-        _cts.Dispose();
-    }
+    // Disposal of _cts is owned by the polling loop's finally block to prevent ObjectDisposedException races.
+    public void Dispose() => Stop();
 }
