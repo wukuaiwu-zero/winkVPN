@@ -101,7 +101,46 @@ internal class WinkLogoView(context: Context) : View(context) {
         canvas.scale(s, s)
 
         when (ThemeStore.currentTheme) {
-            AppTheme.GLASS, AppTheme.QUANTUM -> {
+            AppTheme.GLASS -> {
+                // Liquid Glass Orbital W emblem matching app launcher icon
+                paint.style = Paint.Style.FILL
+                paint.color = Color.parseColor("#2B7CE8FF")
+                canvas.drawCircle(16f, 16f, 10.6f, paint)
+
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.strokeWidth = 1.45f
+                paint.color = Color.parseColor("#88EFFF")
+                canvas.drawCircle(16f, 16f, 10.6f, paint)
+
+                // Tilted glass orbital ring
+                canvas.save()
+                canvas.rotate(-22f, 16f, 16f)
+                rect.set(2.2f, 10.8f, 29.8f, 21.2f)
+                paint.strokeWidth = 1.75f
+                paint.color = Color.parseColor("#A78BFA")
+                canvas.drawArc(rect, -25f, 185f, false, paint)
+                paint.color = Color.parseColor("#6CEBFF")
+                canvas.drawArc(rect, 155f, 95f, false, paint)
+                canvas.restore()
+
+                // Crisp frosted white "W" + ice-cyan spark dot
+                starPath.reset()
+                starPath.moveTo(10.2f, 12.6f)
+                starPath.lineTo(13.0f, 20.0f)
+                starPath.lineTo(16.0f, 14.3f)
+                starPath.lineTo(19.0f, 20.0f)
+                starPath.lineTo(21.8f, 12.6f)
+                paint.strokeWidth = 2.35f
+                paint.color = Color.WHITE
+                canvas.drawPath(starPath, paint)
+
+                paint.style = Paint.Style.FILL
+                paint.color = Color.parseColor("#7CF0FF")
+                canvas.drawCircle(23.2f, 11.2f, 1.55f, paint)
+            }
+            AppTheme.QUANTUM -> {
                 // Quantum Orbital emblem
                 paint.style = Paint.Style.STROKE
                 paint.strokeCap = Paint.Cap.ROUND

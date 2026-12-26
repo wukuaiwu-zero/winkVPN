@@ -390,20 +390,37 @@ internal class RemoteTabController(
         views.remoteLatencyVal.text = delayStr
         views.remoteDownVal.text = formatSpeed(st.downBps)
 
+        val orbMode = when {
+            isBusyAction -> OrbitalMode.CONNECTING
+            !st.running -> OrbitalMode.IDLE
+            udpFailed || st.healthState == "bad" -> OrbitalMode.DEGRADED
+            else -> OrbitalMode.ACTIVE
+        }
         val orbMetric = if (st.running && st.startedAt > 0L) {
             val totalSec = ((System.currentTimeMillis() - st.startedAt) / 1000L).coerceAtLeast(0L)
-            String.format("%02d:%02d:%02d", totalSec / 3600L, (totalSec % 3600L) / 60L, totalSec % 60L)
+            OrbitalPhysics.formatElapsedSeconds(totalSec)
         } else if (st.running) {
             "ACTIVE"
         } else {
             "READY"
         }
         val natSummary = if (st.modern && st.running && !st.consoleSeen) "等待接入" else summary
+        views.remoteOrbital.setTelemetry(
+            throughputNorm = if (st.running) OrbitalPhysics.normalizeThroughput(st.downBps + st.upBps) else 0f,
+            locked = st.running && (st.locked || st.udpConnections > 0)
+        )
         views.remoteOrbital.setState(
             isActive = st.running,
-            title = if (st.running) "已开启加速" else "网关待机",
+            title = when (orbMode) {
+                OrbitalMode.CONNECTING -> if (st.running) "正在停止…" else "正在加速…"
+                OrbitalMode.DEGRADED -> "链路告警"
+                OrbitalMode.ACTIVE -> "已开启加速"
+                OrbitalMode.IDLE -> "网关待机"
+            },
             metric = orbMetric,
-            subtitle = "$delayStr · $natSummary"
+            subtitle = "$delayStr · $natSummary",
+            mode = orbMode,
+            elapsedSinceMs = if (st.running && st.startedAt > 0L) st.startedAt else 0L
         )
 
         val totalKbps = (st.downBps + st.upBps) / 1024.0
@@ -469,6 +486,13 @@ internal class RemoteTabController(
         if (confirmed != null && (!st.running || st.startedAt != confirmed.startedAt)) return
         isBusyAction = true
         views.remoteBoostBtn.isEnabled = false
+        views.remoteOrbital.setState(
+            isActive = st.running,
+            title = if (st.running) "正在停止…" else "正在连接…",
+            metric = "SYNC",
+            subtitle = st.nodes.firstOrNull { it.tag == st.selectedTag }?.tag ?: "同步电脑网关",
+            mode = OrbitalMode.CONNECTING
+        )
         val host = currentHost()
         val port = currentPort()
         activity.lifecycleScope.launch {
@@ -485,6 +509,7 @@ internal class RemoteTabController(
                 views.remoteOrbital.triggerSurge()
                 activity.toast(if (it.running) "已开启 Switch 加速" else "已停止加速")
             }.onFailure {
+                remoteStatus?.let(::renderState)
                 activity.toast(it.message ?: "操作失败")
             }
         }

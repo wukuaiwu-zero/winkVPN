@@ -34,6 +34,7 @@ internal class ProxyTabController(
     private var parsedNodes: List<SubNode> = emptyList()
     private var selectedProxyTag: String = ""
     private var subscriptionDialog: (() -> Unit)? = null
+    private var proxyTransitioning: Boolean = false
 
     private lateinit var proxyOrbital: QuantumOrbitalView
     private lateinit var proxyBadgePill: TextView
@@ -257,11 +258,37 @@ internal class ProxyTabController(
             proxyNodeNameText.text = "尚未拉取节点"
             proxyNodeMetaText.text = "点击添加订阅链接"
         }
+        val hasErr = !running && !ProxyService.lastError.isNullOrBlank()
+        val orbMode = when {
+            proxyTransitioning -> OrbitalMode.CONNECTING
+            running -> OrbitalMode.ACTIVE
+            hasErr -> OrbitalMode.DEGRADED
+            else -> OrbitalMode.IDLE
+        }
+        proxyOrbital.setTelemetry(
+            throughputNorm = if (running) 0.32f else 0f,
+            locked = running
+        )
         proxyOrbital.setState(
             isActive = running,
-            title = if (running) "代理运行中" else "代理待机",
-            metric = if (running) ":$PROXY_PORT" else "READY",
-            subtitle = if (cur != null) cur.type.uppercase() else "未选节点"
+            title = when (orbMode) {
+                OrbitalMode.CONNECTING -> if (running) "正在停止…" else "正在启动…"
+                OrbitalMode.ACTIVE -> "代理运行中"
+                OrbitalMode.DEGRADED -> "代理异常"
+                OrbitalMode.IDLE -> "代理待机"
+            },
+            metric = when (orbMode) {
+                OrbitalMode.CONNECTING -> "SYNC"
+                OrbitalMode.ACTIVE -> ":$PROXY_PORT"
+                OrbitalMode.DEGRADED -> "ERROR"
+                OrbitalMode.IDLE -> "READY"
+            },
+            subtitle = when {
+                hasErr -> "轻触重试启动"
+                cur != null -> cur.type.uppercase()
+                else -> "轻触添加订阅"
+            },
+            mode = orbMode
         )
     }
 
@@ -331,11 +358,15 @@ internal class ProxyTabController(
     }
 
     private fun toggleLocalProxy() {
+        if (proxyTransitioning) return
         if (ProxyService.isRunning) {
+            proxyTransitioning = true
             proxyOrbital.triggerSurge()
+            refreshUI()
             activity.startService(Intent(activity, ProxyService::class.java).apply { action = ProxyService.ACTION_STOP })
             activity.lifecycleScope.launch {
                 delay(350)
+                proxyTransitioning = false
                 refreshUI()
             }
             activity.toast("已停止手机代理")
@@ -350,15 +381,18 @@ internal class ProxyTabController(
         val cfgFile = File(activity.filesDir, "phone-proxy.json")
         cfgFile.writeText(cfgJson, Charsets.UTF_8)
 
+        proxyTransitioning = true
+        proxyOrbital.triggerSurge()
+        refreshUI()
         val intent = Intent(activity, ProxyService::class.java).apply {
             action = ProxyService.ACTION_START
             putExtra(ProxyService.EXTRA_CONFIG_PATH, cfgFile.absolutePath)
             putExtra(ProxyService.EXTRA_NODE_TAG, tag)
         }
         ContextCompat.startForegroundService(activity, intent)
-        proxyOrbital.triggerSurge()
         activity.lifecycleScope.launch {
             delay(500)
+            proxyTransitioning = false
             refreshUI()
             ProxyService.lastError?.let { activity.toast(it) }
         }

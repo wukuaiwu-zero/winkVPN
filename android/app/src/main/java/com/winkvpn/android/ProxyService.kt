@@ -27,6 +27,10 @@ class ProxyService : Service() {
             private set
 
         @Volatile
+        var startedAtMs: Long = 0L
+            private set
+
+        @Volatile
         var lastError: String? = null
             private set
     }
@@ -77,6 +81,7 @@ class ProxyService : Service() {
             val proc = pb.start()
             process = proc
             isRunning = true
+            startedAtMs = System.currentTimeMillis()
 
             Thread {
                 runCatching {
@@ -89,6 +94,7 @@ class ProxyService : Service() {
                 proc.waitFor()
                 if (process == proc) {
                     isRunning = false
+                    startedAtMs = 0L
                 }
             }.start()
         }.onFailure {
@@ -101,6 +107,7 @@ class ProxyService : Service() {
         process?.destroy()
         process = null
         isRunning = false
+        startedAtMs = 0L
     }
 
     private fun ensureChannel() {

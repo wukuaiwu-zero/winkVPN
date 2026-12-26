@@ -113,8 +113,8 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             glassTabs = tabs
-            rootLayout.addView(tabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
-                bottomMargin = dp(14)
+            rootLayout.addView(tabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
             })
         } else {
             val tabBar = LinearLayout(this).apply {
