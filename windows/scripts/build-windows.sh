@@ -3,8 +3,9 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 CACHE_DIR="$ROOT_DIR/.build-cache"
-ASSETS_DIR="$ROOT_DIR/windows/internal/assets"
+ASSETS_DIR="$ROOT_DIR/windows/src/WinkVPN.Windows/Assets"
 DIST_DIR="$ROOT_DIR/dist"
+PUBLISH_DIR="$CACHE_DIR/publish-win-x64"
 
 SINGBOX_VER="1.14.10"
 SINGBOX_ZIP="sing-box-${SINGBOX_VER}-windows-amd64.zip"
@@ -13,6 +14,21 @@ SINGBOX_URL="https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_V
 WINTUN_VER="0.14.1"
 WINTUN_ZIP="wintun-${WINTUN_VER}.zip"
 WINTUN_URL="https://www.wintun.net/builds/${WINTUN_ZIP}"
+
+# Locate .NET 10 SDK (supports macOS Homebrew keg-only dotnet@10, Linux, and GitHub Actions)
+if ! command -v dotnet >/dev/null 2>&1; then
+  for candidate in /opt/homebrew/opt/dotnet@10/bin /usr/local/opt/dotnet@10/bin "$HOME/.dotnet"; do
+    if [ -x "$candidate/dotnet" ]; then
+      export PATH="$candidate:$PATH"
+      break
+    fi
+  done
+fi
+
+if ! command -v dotnet >/dev/null 2>&1; then
+  echo "ERROR: dotnet SDK (.NET 10) not found in PATH" >&2
+  exit 1
+fi
 
 mkdir -p "$CACHE_DIR" "$ASSETS_DIR" "$DIST_DIR"
 
@@ -48,13 +64,18 @@ if [ -z "$WT_DLL" ] || [ ! -f "$WT_DLL" ]; then
 fi
 gzip -9 -c "$WT_DLL" > "$ASSETS_DIR/wintun.dll.gz"
 
-echo "Building single-file WinkVPN.exe ..."
-cd "$ROOT_DIR"
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build \
-  -tags embed_core \
-  -ldflags="-s -w -H=windowsgui" \
-  -o "$DIST_DIR/WinkVPN.exe" \
-  ./windows/cmd/winkvpn
+echo "Publishing native C# WPF single-file WinkVPN.exe (.NET $(dotnet --version)) ..."
+rm -rf "$PUBLISH_DIR"
+dotnet publish "$ROOT_DIR/windows/src/WinkVPN.Windows/WinkVPN.Windows.csproj" \
+  -c Release \
+  -r win-x64 \
+  --self-contained true \
+  -p:PublishSingleFile=true \
+  -p:IncludeNativeLibrariesForSelfExtract=true \
+  -p:EnableCompressionInSingleFile=true \
+  -p:DebugType=none \
+  -o "$PUBLISH_DIR"
 
+cp -f "$PUBLISH_DIR/WinkVPN.exe" "$DIST_DIR/WinkVPN.exe"
 ls -lh "$DIST_DIR/WinkVPN.exe"
 file "$DIST_DIR/WinkVPN.exe" || true

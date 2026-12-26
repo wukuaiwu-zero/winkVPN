@@ -1,0 +1,1003 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text.Json;
+using Microsoft.Win32;
+using WinkVPN.Core.Gateway;
+using WinkVPN.Core.Models;
+
+namespace WinkVPN.Windows.Platform;
+
+public sealed class WindowsGatewayManager : IGatewayManager
+{
+    private readonly object _lock = new();
+    private ulong _enabledLanLuid;
+    private List<SavedRoute> _tunRoutes = [];
+    private GatewayJournal? _record;
+    private string _statePath = "";
+    private string _corePath = "";
+
+    public bool IsAdmin
+    {
+        get
+        {
+            try
+            {
+                using var id = WindowsIdentity.GetCurrent();
+                return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    public bool SupportsTun => true;
+
+    public string Recover(string dataDir, string corePath)
+    {
+        lock (_lock)
+        {
+            _statePath = Path.Combine(dataDir, "gateway-state.json");
+            _corePath = corePath;
+            if (!File.Exists(_statePath)) return "";
+
+            GatewayJournal? j;
+            try
+            {
+                var bytes = File.ReadAllBytes(_statePath);
+                if (bytes.Length > 256 * 1024)
+                    return "上次网关记录无法验证，已保留现场。请检查 gateway-state.json。";
+                j = JsonSerializer.Deserialize<GatewayJournal>(bytes);
+            }
+            catch
+            {
+                return "上次网关记录无法验证，已保留现场。请检查 gateway-state.json。";
+            }
+
+            if (j is null || !j.IsValid())
+                return "上次网关记录无法验证，已保留现场。请检查 gateway-state.json。";
+
+            if (!NoOwnerOrCoreRunning(j.Owner))
+                return "检测到可能仍在使用的网关，已跳过恢复。请关闭相关内核后重新启动。";
+
+            if (!IsAdmin)
+                return "发现上次网关未正常退出，请以管理员身份重启以恢复网络。";
+
+            if (!j.ForwardingBefore)
+            {
+                var nic = FindInterfaceByIndex(j.Index);
+                var row = new NativeMethods.MIB_IPINTERFACE_ROW { Family = NativeMethods.AF_INET, InterfaceLuid = j.Luid };
+                if (NativeMethods.GetIpInterfaceEntry(ref row) != 0 || !j.Matches(nic, row))
+                    return "上次物理网卡身份已变化，未自动修改转发。请接回原网卡后重启。";
+                if (row.ForwardingEnabled != 0 && !j.SharingBefore && IsSharingEnabled())
+                    return "共享服务正在运行，无法确认网卡转发归属。请核对共享设置后重启。";
+                _enabledLanLuid = j.Luid;
+            }
+
+            _record = j;
+            _tunRoutes = j.Routes;
+            try
+            {
+                CleanupLocked();
+                return "上次网关未正常退出，已核对并清理本程序留下的网络设置。";
+            }
+            catch (Exception ex)
+            {
+                return $"上次网关恢复未完成，请查看日志。{ex.Message}";
+            }
+        }
+    }
+
+    public NetInfo InspectLan()
+    {
+        var isAdmin = IsAdmin;
+        var bestIdx = GetBestInterfaceIndex();
+        var routers = GetLanRouters();
+
+        NetInfo? fallback = null;
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                continue;
+
+            var lower = nic.Name.ToLowerInvariant();
+            var macBytes = nic.GetPhysicalAddress().GetAddressBytes();
+            if (macBytes.Length == 0 || nic.NetworkInterfaceType == NetworkInterfaceType.Ppp
+                || lower.Contains("winktun") || lower.Contains("vmware")
+                || lower.Contains("virtualbox") || lower.Contains("vethernet"))
+                continue;
+
+            var ipProps = nic.GetIPProperties();
+            var v4Props = ipProps.GetIPv4Properties();
+            if (v4Props is null) continue;
+            var ifIdx = v4Props.Index;
+
+            foreach (var uni in ipProps.UnicastAddresses)
+            {
+                if (uni.Address.AddressFamily != AddressFamily.InterNetwork || uni.IPv4Mask is null) continue;
+                var bytes = uni.Address.GetAddressBytes();
+                if (bytes[0] == 169 && bytes[1] == 254) continue; // link-local
+
+                var ipStr = uni.Address.ToString();
+                var maskStr = uni.IPv4Mask.ToString();
+                routers.TryGetValue(ifIdx, out var gwIp);
+                gwIp ??= "";
+                if (!string.IsNullOrEmpty(gwIp) && !SameSubnet(uni.Address, uni.IPv4Mask, gwIp))
+                    continue;
+
+                var cand = new NetInfo
+                {
+                    InterfaceName = nic.Name,
+                    InterfaceIndex = ifIdx,
+                    PcIp = ipStr,
+                    SubnetMask = maskStr,
+                    RouterGateway = gwIp,
+                    Mac = string.Join(':', macBytes.Select(b => b.ToString("X2"))),
+                    SuggestedNsIp = GatewayHelpers.SuggestSwitchIp(ipStr, maskStr, gwIp),
+                    IsAdmin = isAdmin,
+                    Platform = "windows",
+                };
+
+                if (bestIdx > 0 && ifIdx == bestIdx)
+                    return cand;
+                if (fallback is null || (string.IsNullOrEmpty(fallback.RouterGateway) && !string.IsNullOrEmpty(gwIp)))
+                    fallback = cand;
+            }
+        }
+
+        if (fallback is not null) return fallback;
+        throw new InvalidOperationException("未检测到可用局域网网卡");
+    }
+
+    public LinkStatus InspectLink(NetInfo info, bool checkTun)
+    {
+        var link = new LinkStatus
+        {
+            AddressValid = GatewayHelpers.ValidSwitchIp(info.SuggestedNsIp, info),
+        };
+
+        var nic = FindInterfaceByIndex(info.InterfaceIndex);
+        if (nic is not null && nic.Name == info.InterfaceName && nic.OperationalStatus == OperationalStatus.Up)
+        {
+            foreach (var uni in nic.GetIPProperties().UnicastAddresses)
+            {
+                if (uni.Address.AddressFamily == AddressFamily.InterNetwork
+                    && uni.Address.ToString() == info.PcIp
+                    && uni.IPv4Mask?.ToString() == info.SubnetMask)
+                {
+                    link.LanReady = true;
+                    break;
+                }
+            }
+        }
+
+        link.LanForwarding = ReadForwarding(info.InterfaceIndex);
+        if (checkTun)
+        {
+            link.TunForwarding = false;
+            var tun = FindInterfaceByName("WinkTun");
+            if (tun is not null && tun.OperationalStatus == OperationalStatus.Up)
+            {
+                var idx = tun.GetIPProperties().GetIPv4Properties()?.Index ?? 0;
+                link.TunForwarding = ReadForwarding(idx);
+            }
+        }
+
+        var best = GetBestInterfaceIndex();
+        if (best > 0)
+        {
+            var adapter = FindInterfaceByIndex(best);
+            if (adapter is not null)
+            {
+                link.RouteInterface = adapter.Name;
+                if ((checkTun && adapter.Name != "WinkTun") || (!checkTun && best != info.InterfaceIndex))
+                    link.OtherRoute = adapter.Name;
+            }
+        }
+
+        return link;
+    }
+
+    public HostSignals InspectHost(NetInfo info, bool running)
+    {
+        var h = new HostSignals { Ics = IsSharingEnabled() };
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        try
+        {
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    var name = p.ProcessName.ToLowerInvariant();
+                    switch (name)
+                    {
+                        case "leishensdk":
+                            h.Sdk = true;
+                            seen.Add("雷神");
+                            break;
+                        case "leigod":
+                            seen.Add("雷神");
+                            break;
+                        case "clash" or "flclash" or "flclashcore" or "clash-verge" or "clash-meta" or "clash-win64":
+                            seen.Add("Clash");
+                            break;
+                        case "mihomo" or "verge-mihomo":
+                            seen.Add("Mihomo");
+                            break;
+                        case "v2ray" or "v2rayn":
+                            seen.Add("v2ray");
+                            break;
+                        case "uu" or "uuaccelerator":
+                            seen.Add("UU");
+                            break;
+                        case "zhiyou2.5":
+                            seen.Add("知游");
+                            break;
+                    }
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+        }
+        catch { }
+
+        h.ActiveConsole = h.Sdk && HasActiveLeishenConsole();
+        if (h.ActiveConsole) seen.Remove("雷神");
+        h.Clients = seen.OrderBy(x => x, StringComparer.Ordinal).ToList();
+
+        if (!running && !string.IsNullOrEmpty(info.PcIp))
+            h.DnsBusy = GatewayHelpers.ProbeDnsBind(info.PcIp) is not null;
+
+        var best = GetBestInterfaceIndex();
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (nic.Name == "WinkTun")
+            {
+                h.OwnTun = true;
+                continue;
+            }
+            var idx = nic.GetIPProperties().GetIPv4Properties()?.Index ?? 0;
+            if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback || idx == info.InterfaceIndex)
+                continue;
+            var lower = nic.Name.ToLowerInvariant();
+            if (lower.Contains("tun") || lower.Contains("clash") || lower.Contains("mihomo")
+                || nic.NetworkInterfaceType == NetworkInterfaceType.Ppp
+                || (idx == best && nic.GetPhysicalAddress().GetAddressBytes().Length == 0))
+            {
+                if (string.IsNullOrEmpty(h.Tunnel) || idx == best)
+                    h.Tunnel = nic.Name;
+            }
+        }
+
+        return h;
+    }
+
+    public unsafe List<LanDevice> GetDevices(NetInfo info, string selectedIp, string rememberedMac)
+    {
+        var code = NativeMethods.GetIpNetTable2(NativeMethods.AF_INET, out var tablePtr);
+        if (code != 0) throw new InvalidOperationException($"读取邻居表失败 (code={code})");
+        if (tablePtr == IntPtr.Zero) return [];
+
+        try
+        {
+            var count = (uint)Marshal.ReadInt32(tablePtr);
+            var firstPtr = IntPtr.Add(tablePtr, 8);
+            var rowSize = Marshal.SizeOf<NativeMethods.MIB_IPNET_ROW2>();
+            var rows = new List<LanDevice>();
+
+            for (uint i = 0; i < count; i++)
+            {
+                var row = Marshal.PtrToStructure<NativeMethods.MIB_IPNET_ROW2>(IntPtr.Add(firstPtr, (int)(i * rowSize)));
+                if (row.InterfaceIndex != (uint)info.InterfaceIndex
+                    || row.Address.Family != NativeMethods.AF_INET
+                    || row.PhysicalAddressLength != 6
+                    || row.State < 2 || row.State > 5
+                    || (row.Flags & 3) != 0)
+                    continue;
+
+                var ipBytes = new byte[4];
+                for (var k = 0; k < 4; k++) ipBytes[k] = row.Address.AddrV4[k];
+                var macBytes = new byte[6];
+                for (var k = 0; k < 6; k++) macBytes[k] = row.PhysicalAddress[k];
+
+                rows.Add(new LanDevice
+                {
+                    Ip = new IPAddress(ipBytes).ToString(),
+                    Mac = string.Join(':', macBytes.Select(b => b.ToString("X2"))),
+                    Recent = row.State == 5,
+                });
+            }
+
+            return GatewayHelpers.FilterAndSortDevices(rows, info, selectedIp, rememberedMac);
+        }
+        finally
+        {
+            NativeMethods.FreeMibTable(tablePtr);
+        }
+    }
+
+    public void PrepareBeforeStart(int interfaceIndex, int httpPort)
+    {
+        if (!IsAdmin)
+            throw new InvalidOperationException("开启 Switch 透明网关需要管理员权限，请点击「以管理员身份重启」");
+
+        lock (_lock)
+        {
+            if (FindInterfaceByName("WinkTun") is not null)
+                throw new InvalidOperationException("WinkTun 已存在，请先退出其他 WinkVPN 实例");
+
+            if (string.IsNullOrEmpty(_statePath) || File.Exists(_statePath))
+                throw new InvalidOperationException("上次网关状态尚未确认，请查看连接诊断并以管理员身份重启");
+
+            if (interfaceIndex > 0)
+            {
+                var row = new NativeMethods.MIB_IPINTERFACE_ROW
+                {
+                    Family = NativeMethods.AF_INET,
+                    InterfaceIndex = (uint)interfaceIndex,
+                };
+                var rc = NativeMethods.GetIpInterfaceEntry(ref row);
+                if (rc != 0)
+                    throw new InvalidOperationException($"无法读取网卡转发状态 (code={rc})");
+
+                var nic = FindInterfaceByIndex(interfaceIndex) ?? throw new InvalidOperationException("找不到指定的物理网卡");
+                var mac = string.Join(':', nic.GetPhysicalAddress().GetAddressBytes().Select(b => b.ToString("X2")));
+
+                _record = new GatewayJournal
+                {
+                    Version = 1,
+                    Owner = (uint)Environment.ProcessId,
+                    Index = interfaceIndex,
+                    Luid = row.InterfaceLuid,
+                    Name = nic.Name,
+                    Mac = mac,
+                    SharingBefore = IsSharingEnabled(),
+                    ForwardingBefore = row.ForwardingEnabled != 0,
+                };
+                PersistLocked();
+
+                if (row.ForwardingEnabled != 0) return;
+
+                _enabledLanLuid = row.InterfaceLuid;
+                try
+                {
+                    SetIPv4Forwarding(interfaceIndex, true);
+                }
+                catch (Exception ex)
+                {
+                    try { CleanupLocked(); } catch { }
+                    throw new InvalidOperationException($"开启物理网卡 IP 转发失败: {ex.Message}", ex);
+                }
+            }
+        }
+    }
+
+    public async Task EnableTunForwardingAsync(Func<bool> isAlive, CancellationToken ct = default)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(8);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!isAlive()) throw new CoreExitedException();
+
+            var tun = FindInterfaceByName("WinkTun");
+            if (tun is not null)
+            {
+                await Task.Delay(250, ct).ConfigureAwait(false);
+                if (!isAlive()) throw new CoreExitedException();
+
+                var tunIdx = tun.GetIPProperties().GetIPv4Properties()?.Index ?? 0;
+                var routes = CaptureTunRoutes(tunIdx);
+                lock (_lock)
+                {
+                    _tunRoutes = routes;
+                    PersistLocked();
+                }
+
+                try
+                {
+                    SetIPv4Forwarding(tunIdx, true);
+                }
+                catch (Exception ex)
+                {
+                    if (!isAlive()) throw new CoreExitedException();
+                    throw new InvalidOperationException($"开启 WinkTun 转发失败: {ex.Message}", ex);
+                }
+                return;
+            }
+            await Task.Delay(200, ct).ConfigureAwait(false);
+        }
+
+        if (!isAlive()) throw new CoreExitedException();
+        throw new TimeoutException("等待 WinkTun 虚拟网卡就绪超时");
+    }
+
+    public void Cleanup()
+    {
+        lock (_lock) CleanupLocked();
+    }
+
+    private void CleanupLocked()
+    {
+        Exception? result = null;
+        if (_tunRoutes.Count > 0)
+        {
+            var tun = FindInterfaceByName("WinkTun");
+            var tunIdx = tun?.GetIPProperties().GetIPv4Properties()?.Index ?? 0;
+            if (tun is not null && tunIdx == (int)_tunRoutes[0].InterfaceIndex)
+            {
+                foreach (var route in _tunRoutes)
+                {
+                    try { RemoveTunRoute(route); }
+                    catch (Exception ex) { result = new InvalidOperationException($"清理 WinkTun 路由失败: {ex.Message}", ex); }
+                }
+            }
+            if (result is null) _tunRoutes = [];
+        }
+
+        if (_enabledLanLuid != 0)
+        {
+            var row = new NativeMethods.MIB_IPINTERFACE_ROW
+            {
+                Family = NativeMethods.AF_INET,
+                InterfaceLuid = _enabledLanLuid,
+            };
+            var rc = NativeMethods.GetIpInterfaceEntry(ref row);
+            Exception? err = null;
+            if (rc == 0 && row.ForwardingEnabled != 0)
+            {
+                var nic = FindInterfaceByIndex((int)row.InterfaceIndex);
+                if (_record is not null && !_record.SharingBefore && IsSharingEnabled())
+                    err = new InvalidOperationException("共享服务在本次加速期间启动，已保留转发设置，请核对网络共享");
+                else if (_record is null || !_record.Matches(nic, row))
+                    err = new InvalidOperationException("网卡身份已变化，取消恢复");
+                else
+                {
+                    try { SetIPv4Forwarding((int)row.InterfaceIndex, false); }
+                    catch (Exception ex) { err = ex; }
+                }
+            }
+            else if (rc != 0 && rc != NativeMethods.ERROR_NOT_FOUND)
+            {
+                err = new InvalidOperationException($"读取网卡状态失败 (code={rc})");
+            }
+
+            if (err is not null)
+                result = result is null ? new InvalidOperationException($"恢复网卡转发失败: {err.Message}", err) : result;
+            else
+                _enabledLanLuid = 0;
+        }
+
+        if (result is null && _record is not null)
+        {
+            try
+            {
+                if (File.Exists(_statePath)) File.Delete(_statePath);
+                _record = null;
+            }
+            catch (Exception ex)
+            {
+                result = ex;
+            }
+        }
+
+        if (result is not null) throw result;
+    }
+
+    /// <summary>
+    /// Native Windows Firewall check/repair via COM Automation (HNetCfg.FwPolicy2) — zero PowerShell spawning!
+    /// </summary>
+    public Task<(int Missing, Exception? Error)> CheckFirewallAsync(int webPort, int proxyPort, bool lite, bool dnsEnabled, bool repair, CancellationToken ct = default)
+    {
+        return Task.Run<(int, Exception?)>(() =>
+        {
+            try
+            {
+                if (repair && !IsAdmin)
+                    return (0, new InvalidOperationException("修复需要管理员权限"));
+
+                var exe = Environment.ProcessPath ?? "";
+                if (string.IsNullOrEmpty(exe))
+                    return (0, new InvalidOperationException("无法确定程序路径"));
+
+                var specs = new List<(string Name, string App, int Protocol, int Port)>
+                {
+                    ("WinkVPN-Web-TCP", exe, 6, webPort),
+                };
+                if (lite)
+                    specs.Add(("WinkVPN-Download-TCP", _corePath, 6, proxyPort));
+                else if (dnsEnabled)
+                {
+                    specs.Add(("WinkVPN-DNS-UDP", _corePath, 17, 53));
+                    specs.Add(("WinkVPN-DNS-TCP", _corePath, 6, 53));
+                }
+
+                foreach (var s in specs)
+                {
+                    if (string.IsNullOrEmpty(s.App) || s.Port < 1 || s.Port > 65535)
+                        return (0, new InvalidOperationException("程序路径或端口无效"));
+                }
+
+                var policyType = Type.GetTypeFromProgID("HNetCfg.FwPolicy2")
+                    ?? throw new InvalidOperationException("系统缺少 HNetCfg.FwPolicy2 COM 组件");
+                var ruleType = Type.GetTypeFromProgID("HNetCfg.FWRule")
+                    ?? throw new InvalidOperationException("系统缺少 HNetCfg.FWRule COM 组件");
+
+                dynamic policy = Activator.CreateInstance(policyType)!;
+                dynamic rulesCol = policy.Rules;
+                var missing = 0;
+
+                foreach (var spec in specs)
+                {
+                    var name = $"WinkVPN v3 {spec.Name} {spec.Port}";
+                    dynamic? existing = null;
+                    try { existing = rulesCol.Item(name); } catch { existing = null; }
+
+                    if (existing is not null)
+                    {
+                        bool enabled = existing.Enabled;
+                        int action = existing.Action;
+                        int direction = existing.Direction;
+                        int protocol = existing.Protocol;
+                        string localPorts = existing.LocalPorts?.ToString() ?? "";
+                        string appName = existing.ApplicationName?.ToString() ?? "";
+                        int profiles = existing.Profiles;
+                        string remoteAddrs = existing.RemoteAddresses?.ToString() ?? "";
+
+                        var ok = enabled && action == 1 && direction == 1 && protocol == spec.Protocol
+                            && localPorts == spec.Port.ToString()
+                            && string.Equals(appName, spec.App, StringComparison.OrdinalIgnoreCase)
+                            && (profiles & 2) != 0
+                            && remoteAddrs.Split(',').Any(a => string.Equals(a.Trim(), "LocalSubnet", StringComparison.OrdinalIgnoreCase));
+
+                        if (!ok) missing++;
+                        continue;
+                    }
+
+                    if (!repair)
+                    {
+                        missing++;
+                        continue;
+                    }
+
+                    dynamic rule = Activator.CreateInstance(ruleType)!;
+                    rule.Name = name;
+                    rule.Direction = 1; // Inbound
+                    rule.ApplicationName = spec.App;
+                    rule.Protocol = spec.Protocol;
+                    rule.LocalPorts = spec.Port.ToString();
+                    rule.RemoteAddresses = "LocalSubnet";
+                    rule.Profiles = 2; // Private
+                    rule.Action = 1; // Allow
+                    rule.Enabled = true;
+                    rulesCol.Add(rule);
+                }
+
+                return (missing, null);
+            }
+            catch (Exception ex)
+            {
+                return (0, ex);
+            }
+        }, ct);
+    }
+
+    public bool IsAutoStartEnabled()
+    {
+        try
+        {
+            return RunHidden("schtasks", "/Query /TN WinkVPN", out _) == 0;
+        }
+        catch { return false; }
+    }
+
+    public void SetAutoStart(bool enabled)
+    {
+        if (!IsAdmin) throw new InvalidOperationException("设置开机自启需要管理员权限");
+
+        if (!enabled)
+        {
+            var rc = RunHidden("schtasks", "/Delete /TN WinkVPN /F", out var output);
+            if (rc != 0 && IsAutoStartEnabled())
+                throw new InvalidOperationException($"关闭开机自启失败: {output.Trim()}");
+            return;
+        }
+
+        var exe = Environment.ProcessPath ?? throw new InvalidOperationException("无法获取当前程序路径");
+        var args = $"/Create /TN WinkVPN /TR \"\\\"{exe}\\\" --minimized\" /SC ONLOGON /RL HIGHEST /F";
+        var code = RunHidden("schtasks", args, out var errOut);
+        if (code != 0)
+            throw new InvalidOperationException($"创建开机自启计划任务失败: {errOut.Trim()}");
+        RepairLogonLimit();
+    }
+
+    public void RepairLogonLimit()
+    {
+        if (!IsAdmin || !IsAutoStartEnabled()) return;
+        try
+        {
+            // Native Task Scheduler COM (Schedule.Service) to clear 72h ExecutionTimeLimit without spawning PowerShell!
+            var schedType = Type.GetTypeFromProgID("Schedule.Service");
+            if (schedType is null) return;
+            dynamic svc = Activator.CreateInstance(schedType)!;
+            svc.Connect();
+            dynamic folder = svc.GetFolder("\\");
+            dynamic task = folder.GetTask("WinkVPN");
+            dynamic def = task.Definition;
+            string currentLimit = def.Settings.ExecutionTimeLimit?.ToString() ?? "";
+            if (currentLimit is "PT72H" or "P3D")
+            {
+                def.Settings.ExecutionTimeLimit = "PT0S";
+                folder.RegisterTaskDefinition("WinkVPN", def, 6, null, null, 3);
+            }
+        }
+        catch { /* non-fatal */ }
+    }
+
+    public void RelaunchAsAdmin(string extraArgs)
+    {
+        var exe = Environment.ProcessPath ?? throw new InvalidOperationException("无法获取程序路径");
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = exe,
+            Arguments = extraArgs,
+            UseShellExecute = true,
+            Verb = "runas",
+        });
+    }
+
+    public void PowerControl(string action)
+    {
+        switch (action)
+        {
+            case "sleep":
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(500);
+                    NativeMethods.SetSuspendState(false, false, false);
+                });
+                break;
+            case "shutdown":
+                RunHidden("shutdown", "/s /t 60 /c \"WinkVPN 手机端发起：电脑将在 60 秒后关机\"", out _);
+                break;
+            case "cancel-shutdown":
+                RunHidden("shutdown", "/a", out _);
+                break;
+            default:
+                throw new InvalidOperationException($"未知电源操作: {action}");
+        }
+    }
+
+    public bool SafeToSleep()
+    {
+        var info = new NativeMethods.LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<NativeMethods.LASTINPUTINFO>() };
+        if (!NativeMethods.GetLastInputInfo(ref info)) return false;
+        var elapsedMs = unchecked((uint)NativeMethods.GetTickCount64() - info.dwTime);
+        if (elapsedMs < 5 * 60 * 1000) return false;
+        var status = NativeMethods.CallNtPowerInformation(16, IntPtr.Zero, 0, out var state, sizeof(uint));
+        return status == 0 && (state & 0xF) == 0;
+    }
+
+    public Exception? ProbeDnsBind(string ip) => GatewayHelpers.ProbeDnsBind(ip);
+
+    // --- Internal Win32 Helpers ---
+
+    private static int GetBestInterfaceIndex()
+    {
+        // 8.8.8.8 in network byte order
+        var rc = NativeMethods.GetBestRoute(0x08080808u, 0, out var row);
+        return rc == 0 ? (int)row.dwForwardIfIndex : 0;
+    }
+
+    private static unsafe Dictionary<int, string> GetLanRouters()
+    {
+        var routers = new Dictionary<int, string>();
+        if (NativeMethods.GetIpForwardTable2(NativeMethods.AF_INET, out var ptr) != 0 || ptr == IntPtr.Zero)
+            return routers;
+        try
+        {
+            var count = (uint)Marshal.ReadInt32(ptr);
+            var first = IntPtr.Add(ptr, 8);
+            var size = Marshal.SizeOf<NativeMethods.MIB_IPFORWARD_ROW2>();
+            for (uint i = 0; i < count; i++)
+            {
+                var row = Marshal.PtrToStructure<NativeMethods.MIB_IPFORWARD_ROW2>(IntPtr.Add(first, (int)(i * size)));
+                if (row.DestinationPrefix.PrefixLength != 0 || row.NextHop.Family != NativeMethods.AF_INET) continue;
+                var b = new byte[4];
+                for (var k = 0; k < 4; k++) b[k] = row.NextHop.AddrV4[k];
+                var ip = new IPAddress(b);
+                if (!ip.Equals(IPAddress.Any))
+                    routers[(int)row.InterfaceIndex] = ip.ToString();
+            }
+        }
+        finally
+        {
+            NativeMethods.FreeMibTable(ptr);
+        }
+        return routers;
+    }
+
+    private static bool? ReadForwarding(int index)
+    {
+        if (index <= 0) return null;
+        var row = new NativeMethods.MIB_IPINTERFACE_ROW { Family = NativeMethods.AF_INET, InterfaceIndex = (uint)index };
+        return NativeMethods.GetIpInterfaceEntry(ref row) == 0 ? row.ForwardingEnabled != 0 : null;
+    }
+
+    private static List<SavedRoute> CaptureTunRoutes(int index)
+    {
+        var code = NativeMethods.GetIpForwardTable2(NativeMethods.AF_INET, out var ptr);
+        if (code != 0 || ptr == IntPtr.Zero)
+            throw new InvalidOperationException($"读取路由表失败 (code={code})");
+        try
+        {
+            var count = (uint)Marshal.ReadInt32(ptr);
+            var first = IntPtr.Add(ptr, 8);
+            var size = Marshal.SizeOf<NativeMethods.MIB_IPFORWARD_ROW2>();
+            var list = new List<SavedRoute>();
+            for (uint i = 0; i < count; i++)
+            {
+                var row = Marshal.PtrToStructure<NativeMethods.MIB_IPFORWARD_ROW2>(IntPtr.Add(first, (int)(i * size)));
+                if (row.InterfaceIndex == (uint)index && row.InterfaceLuid != 0 && row.Protocol == NativeMethods.MIB_IPPROTO_NETMGMT)
+                    list.Add(SavedRoute.FromRow(row));
+            }
+            return list;
+        }
+        finally
+        {
+            NativeMethods.FreeMibTable(ptr);
+        }
+    }
+
+    private static void RemoveTunRoute(SavedRoute saved)
+    {
+        var current = saved.ToRow();
+        var rc = NativeMethods.GetIpForwardEntry2(ref current);
+        if (rc == NativeMethods.ERROR_NOT_FOUND || rc == NativeMethods.ERROR_FILE_NOT_FOUND) return;
+        if (rc != 0) throw new InvalidOperationException($"查询路由失败 (code={rc})");
+        if (!saved.Matches(current)) return;
+
+        var del = NativeMethods.DeleteIpForwardEntry2(ref current);
+        if (del != 0 && del != NativeMethods.ERROR_NOT_FOUND)
+            throw new InvalidOperationException($"删除路由失败 (code={del})");
+    }
+
+    private static void SetIPv4Forwarding(int ifIndex, bool enabled)
+    {
+        var state = enabled ? "enabled" : "disabled";
+        var rc = RunHidden("netsh", $"interface ipv4 set interface {ifIndex} forwarding={state} store=active", out var output);
+        if (rc != 0)
+            throw new InvalidOperationException($"netsh exit {rc}: {output.Trim()}");
+    }
+
+    private static bool IsSharingEnabled()
+    {
+        var sc = NativeMethods.OpenSCManagerW(null, null, NativeMethods.SC_MANAGER_CONNECT);
+        if (sc == IntPtr.Zero) return false;
+        try
+        {
+            var svc = NativeMethods.OpenServiceW(sc, "SharedAccess", NativeMethods.SERVICE_QUERY_STATUS);
+            if (svc == IntPtr.Zero) return false;
+            try
+            {
+                return NativeMethods.QueryServiceStatus(svc, out var st) && st.dwCurrentState == NativeMethods.SERVICE_RUNNING;
+            }
+            finally { NativeMethods.CloseServiceHandle(svc); }
+        }
+        finally { NativeMethods.CloseServiceHandle(sc); }
+    }
+
+    private static bool HasActiveLeishenConsole()
+    {
+        const string uninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+        foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
+        {
+            foreach (var view in new[] { RegistryView.Registry32, RegistryView.Registry64 })
+            {
+                try
+                {
+                    using var baseKey = RegistryKey.OpenBaseKey(hive, view);
+                    using var key = baseKey.OpenSubKey(uninstall);
+                    if (key is null) continue;
+                    foreach (var name in key.GetSubKeyNames())
+                    {
+                        try
+                        {
+                            using var item = key.OpenSubKey(name);
+                            var label = item?.GetValue("DisplayName")?.ToString() ?? "";
+                            var dir = item?.GetValue("InstallLocation")?.ToString() ?? "";
+                            if (!label.Contains("雷神加速器") && !label.Contains("leigod", StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            if (Path.IsPathRooted(dir) && GatewayHelpers.CheckConsoleMarker(dir, DateTime.UtcNow))
+                                return true;
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+        }
+        return false;
+    }
+
+    private static bool NoOwnerOrCoreRunning(uint ownerPid)
+    {
+        try
+        {
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    if ((uint)p.Id == ownerPid || p.ProcessName.Equals("sing-box", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private void PersistLocked()
+    {
+        if (_record is null || string.IsNullOrEmpty(_statePath))
+            throw new InvalidOperationException("未初始化网关恢复记录");
+        _record.Routes = _tunRoutes;
+        if (!_record.IsValid())
+            throw new InvalidOperationException("无法安全记录网卡与路由，请检查网卡后重试");
+
+        var json = JsonSerializer.Serialize(_record);
+        var tmp = _statePath + ".tmp";
+        File.WriteAllText(tmp, json);
+        File.Move(tmp, _statePath, overwrite: true);
+    }
+
+    private static NetworkInterface? FindInterfaceByIndex(int index) =>
+        NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.GetIPProperties().GetIPv4Properties()?.Index == index);
+
+    private static NetworkInterface? FindInterfaceByName(string name) =>
+        NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Name == name);
+
+    private static bool SameSubnet(IPAddress ip, IPAddress mask, string gwStr)
+    {
+        if (!IPAddress.TryParse(gwStr, out var gw) || gw.AddressFamily != AddressFamily.InterNetwork) return false;
+        var a = ip.GetAddressBytes();
+        var m = mask.GetAddressBytes();
+        var g = gw.GetAddressBytes();
+        for (var i = 0; i < 4; i++)
+            if ((a[i] & m[i]) != (g[i] & m[i])) return false;
+        return true;
+    }
+
+    private static int RunHidden(string fileName, string args, out string output)
+    {
+        using var proc = new Process();
+        proc.StartInfo = new ProcessStartInfo
+        {
+            FileName = fileName,
+            Arguments = args,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        proc.Start();
+        var o = proc.StandardOutput.ReadToEnd();
+        var e = proc.StandardError.ReadToEnd();
+        proc.WaitForExit(10_000);
+        output = o + "\n" + e;
+        return proc.ExitCode;
+    }
+
+    private sealed class GatewayJournal
+    {
+        public int Version { get; set; }
+        public uint Owner { get; set; }
+        public int Index { get; set; }
+        public ulong Luid { get; set; }
+        public string Name { get; set; } = "";
+        public string Mac { get; set; } = "";
+        public bool ForwardingBefore { get; set; }
+        public bool SharingBefore { get; set; }
+        public List<SavedRoute> Routes { get; set; } = [];
+
+        public bool IsValid()
+        {
+            if (Version != 1 || Owner == 0 || Index <= 0 || Luid == 0 || string.IsNullOrEmpty(Name) || string.IsNullOrEmpty(Mac) || Routes.Count > 512)
+                return false;
+            foreach (var r in Routes)
+            {
+                if (r.InterfaceIndex == 0 || r.InterfaceLuid == 0 || r.InterfaceLuid == Luid
+                    || r.InterfaceIndex != Routes[0].InterfaceIndex || r.InterfaceLuid != Routes[0].InterfaceLuid
+                    || r.Protocol != NativeMethods.MIB_IPPROTO_NETMGMT || r.PrefixLength > 32)
+                    return false;
+            }
+            return true;
+        }
+
+        public bool Matches(NetworkInterface? nic, NativeMethods.MIB_IPINTERFACE_ROW row)
+        {
+            if (nic is null) return false;
+            var idx = nic.GetIPProperties().GetIPv4Properties()?.Index ?? -1;
+            var mac = string.Join(':', nic.GetPhysicalAddress().GetAddressBytes().Select(b => b.ToString("X2")));
+            return Index == idx && (uint)Index == row.InterfaceIndex && Luid == row.InterfaceLuid && Name == nic.Name && string.Equals(Mac, mac, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private sealed class SavedRoute
+    {
+        public ulong InterfaceLuid { get; set; }
+        public uint InterfaceIndex { get; set; }
+        public byte[] DestV4 { get; set; } = new byte[4];
+        public byte PrefixLength { get; set; }
+        public byte[] NextHopV4 { get; set; } = new byte[4];
+        public uint Metric { get; set; }
+        public uint Protocol { get; set; }
+        public uint Origin { get; set; }
+
+        public static unsafe SavedRoute FromRow(NativeMethods.MIB_IPFORWARD_ROW2 r)
+        {
+            var dest = new byte[4];
+            var hop = new byte[4];
+            for (var i = 0; i < 4; i++)
+            {
+                dest[i] = r.DestinationPrefix.Prefix.AddrV4[i];
+                hop[i] = r.NextHop.AddrV4[i];
+            }
+            return new SavedRoute
+            {
+                InterfaceLuid = r.InterfaceLuid,
+                InterfaceIndex = r.InterfaceIndex,
+                DestV4 = dest,
+                PrefixLength = r.DestinationPrefix.PrefixLength,
+                NextHopV4 = hop,
+                Metric = r.Metric,
+                Protocol = r.Protocol,
+                Origin = r.Origin,
+            };
+        }
+
+        public unsafe NativeMethods.MIB_IPFORWARD_ROW2 ToRow()
+        {
+            var r = new NativeMethods.MIB_IPFORWARD_ROW2
+            {
+                InterfaceLuid = InterfaceLuid,
+                InterfaceIndex = InterfaceIndex,
+                Metric = Metric,
+                Protocol = Protocol,
+                Origin = Origin,
+            };
+            r.DestinationPrefix.Prefix.Family = NativeMethods.AF_INET;
+            r.DestinationPrefix.PrefixLength = PrefixLength;
+            r.NextHop.Family = NativeMethods.AF_INET;
+            for (var i = 0; i < 4; i++)
+            {
+                r.DestinationPrefix.Prefix.AddrV4[i] = DestV4[i];
+                r.NextHop.AddrV4[i] = NextHopV4[i];
+            }
+            return r;
+        }
+
+        public unsafe bool Matches(NativeMethods.MIB_IPFORWARD_ROW2 c)
+        {
+            if (InterfaceLuid == 0 || c.InterfaceLuid != InterfaceLuid || c.InterfaceIndex != InterfaceIndex
+                || c.Protocol != NativeMethods.MIB_IPPROTO_NETMGMT || c.Metric != Metric || c.Origin != Origin
+                || c.DestinationPrefix.PrefixLength != PrefixLength)
+                return false;
+            for (var i = 0; i < 4; i++)
+            {
+                if (c.DestinationPrefix.Prefix.AddrV4[i] != DestV4[i] || c.NextHop.AddrV4[i] != NextHopV4[i])
+                    return false;
+            }
+            return true;
+        }
+    }
+}

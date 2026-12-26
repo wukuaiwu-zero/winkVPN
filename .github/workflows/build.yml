@@ -19,15 +19,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
         with:
-          go-version-file: go.mod
+          dotnet-version: "10.0.x"
 
-      - name: Run unit tests
-        run: go test -v ./core/... ./windows/...
+      - name: Run C# core & API contract tests
+        run: dotnet test windows/src/WinkVPN.Core.Tests/WinkVPN.Core.Tests.csproj -c Release --nologo
 
-      - name: Build single-file WinkVPN.exe
+      - name: Build single-file native WPF WinkVPN.exe
         run: |
           chmod +x windows/scripts/build-windows.sh
           ./windows/scripts/build-windows.sh
@@ -97,7 +97,7 @@ jobs:
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'WinkVPN Latest Build' }}
           body: |
             自动构建产物（可直接下载安装）：
-            - `WinkVPN.exe`：Windows 10/11 64 位单文件托盘端（内置 `sing-box v1.14.10` + `wintun.dll`）
+            - `WinkVPN.exe`：Windows 10/11 64 位纯原生 C# (.NET 10 + WPF) 单文件托盘端（零 WebView，内置 `sing-box v1.14.10` + `wintun.dll`）
             - `WinkVPN-android-debug.apk`：Android 手机端（免 Root，支持 WOL 唤醒电脑、遥控面板与免电脑 eShop 代理）
           files: release-assets/*
           make_latest: true

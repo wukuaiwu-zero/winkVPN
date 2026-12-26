@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <Version>3.2.5</Version>
+    <Company>WinkVPN</Company>
+    <Product>WinkVPN</Product>
+  </PropertyGroup>
+</Project>

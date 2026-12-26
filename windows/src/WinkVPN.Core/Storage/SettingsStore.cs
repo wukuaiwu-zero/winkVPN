@@ -1,0 +1,92 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using WinkVPN.Core.Models;
+
+namespace WinkVPN.Core.Storage;
+
+public sealed class SettingsStore
+{
+    private readonly object _lock = new();
+    private readonly string _filePath;
+    private Settings _settings;
+
+    public string DataDir { get; }
+
+    public SettingsStore(string? dataDir = null)
+    {
+        DataDir = string.IsNullOrWhiteSpace(dataDir) ? DefaultDataDir() : dataDir;
+        Directory.CreateDirectory(DataDir);
+        _filePath = Path.Combine(DataDir, "settings.json");
+        _settings = DefaultSettings();
+        LoadIfExists();
+    }
+
+    public static string DefaultDataDir()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrEmpty(localAppData))
+                return Path.Combine(localAppData, "WinkVPN");
+        }
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        if (!string.IsNullOrEmpty(appData))
+            return Path.Combine(appData, "WinkVPN");
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".winkvpn");
+    }
+
+    private static Settings DefaultSettings() => new()
+    {
+        Mode = WinkModes.ConsoleOnly,
+        HttpPort = 17890,
+        ProxyPort = 17891,
+        ClashApiPort = 19090,
+        Theme = "tide",
+    };
+
+    private void LoadIfExists()
+    {
+        if (!File.Exists(_filePath)) return;
+        var raw = File.ReadAllText(_filePath);
+        var loaded = JsonSerializer.Deserialize<Settings>(raw, WinkJson.Indented);
+        if (loaded is null) return;
+        Normalize(loaded);
+        _settings = loaded;
+    }
+
+    private static void Normalize(Settings s)
+    {
+        if (string.IsNullOrEmpty(s.Mode)) s.Mode = WinkModes.ConsoleOnly;
+        if (s.HttpPort <= 0) s.HttpPort = 17890;
+        if (s.ProxyPort <= 0) s.ProxyPort = 17891;
+        if (s.ClashApiPort <= 0) s.ClashApiPort = 19090;
+        if (string.IsNullOrEmpty(s.Theme)) s.Theme = "tide";
+        s.Automation ??= new AutomationSettings();
+        s.Nodes ??= [];
+    }
+
+    public Settings Get()
+    {
+        lock (_lock)
+        {
+            return _settings.Clone();
+        }
+    }
+
+    public void Update(Action<Settings> mutate)
+    {
+        lock (_lock)
+        {
+            var next = _settings.Clone();
+            mutate(next);
+            Normalize(next);
+            var json = JsonSerializer.Serialize(next, WinkJson.Indented);
+            var tmp = _filePath + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, _filePath, overwrite: true);
+            _settings = next;
+        }
+    }
+
+    public static string NowTimestamp() => DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+}

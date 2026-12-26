@@ -41,10 +41,11 @@ sync('README.md', [
   [/(?<=^# WinkVPN )\d+\.\d+\.\d+/, version],
   [/(?<=dist\/WinkVPN-v)\d+\.\d+\.\d+(?=\.exe)/, version],
 ]);
-sync('windows/web/index.html', [
-  [/(?<=<title>WinkVPN )\d+\.\d+(?:\.\d+)?/, version],
-  [/(?<=<small class="version">)\d+\.\d+(?:\.\d+)?/, version],
-  [/(?<=<small>v)\d+\.\d+\.\d+(?=<\/small>)/, version],
+sync('windows/Directory.Build.props', [
+  [/(?<=<Version>)\d+\.\d+\.\d+(?=<\/Version>)/, version],
+]);
+sync('windows/src/WinkVPN.Windows/app.manifest', [
+  [/(?<=assemblyIdentity version=")\d+\.\d+\.\d+(?=\.0")/, version],
 ]);
 for (const [path, text] of edits) writeFileSync(path, text);
 console.log(`WinkVPN v${version}, Android versionCode ${code} (${edits.length} files updated)`);

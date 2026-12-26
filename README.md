@@ -1,4 +1,4 @@
-# WinkVPN 3.2.4 · Switch 加速
+# WinkVPN 3.2.5 · Switch 加速
 
 用自己的 Clash 或 sing-box 订阅给 Nintendo Switch / Switch 2 加速。Windows 电脑作为网关，手机浏览器或 Android App 可以遥控电脑。Android App 还支持 WOL 唤醒与独立 HTTP 代理。
 
@@ -101,13 +101,17 @@ Windows 登录自启在用户登录后启动托盘程序，本身不会启动加
 
 ## 三、从源码构建
 
-### 1. 构建 Windows 单文件 `WinkVPN.exe`（支持 macOS / Linux 交叉编译）
+Windows 端已全面切换为 **纯原生 C# (.NET 10 + WPF)** 桌面应用（零 WebView / 零 Edge 套壳，DirectX 硬件加速自绘矢量主机、实时吞吐折线图、健康探测曲线与二维码，内置 Kestrel 局域网遥控接口与原生 COM 防火墙/任务计划集成）。
+
+### 1. 构建 Windows 单文件 `WinkVPN.exe`（支持 macOS / Linux / Windows 交叉发布）
+
+需要安装 **.NET 10 SDK**：
 
 ```bash
 ./windows/scripts/build-windows.sh
 ```
 
-输出产物：`dist/WinkVPN.exe`（包含 `sing-box.exe` + `wintun.dll` 压缩内嵌包，运行后自动静默释放到 `%LOCALAPPDATA%\WinkVPN\bin\`）。
+输出产物：`dist/WinkVPN.exe`（自包含单文件，内嵌 `sing-box.exe` + `wintun.dll` 压缩包，运行后自动静默释放到 `%LOCALAPPDATA%\WinkVPN\bin\`）。
 
 ### 2. 构建 Android 配套端
 
@@ -118,21 +122,20 @@ Windows 登录自启在用户登录后启动托盘程序，本身不会启动加
 
 随后使用 Android Studio 打开 `android/` 目录构建 Debug/Release APK，或在配置好 Gradle 后于 `android/` 目录执行 `gradle assembleDebug`。
 
-### 3. 运行单元测试
+### 3. 运行单元测试与打包验证
 
 ```bash
-go test -v ./core/... ./windows/...
-# 安装 Playwright 和 Chrome 后可运行界面测试，使用模拟状态
-node windows/scripts/test-ui.cjs
+# 运行全部 C# 核心与 API 契约单元测试（支持 macOS / Linux / Windows）
+dotnet test windows/src/WinkVPN.Core.Tests/WinkVPN.Core.Tests.csproj -c Release
+
+# 编译完整解决方案（含 WPF 桌面端，支持跨平台目标校验）
+dotnet build windows/WinkVPN.sln -c Release
 ```
 
-已在 Windows 准备好 Go、内嵌内核资源和本地 `.build-cache/sing-box.exe` 时，可在仓库根目录执行以下检查。打包测试需 PowerShell 7.4 及以上、Chrome 和 Playwright，使用临时数据目录和模拟上游，不启动 TUN。
+在 Windows 10/11 上可使用 PowerShell 7.4+ 对打包产物执行本地无侵入冒烟测试（使用临时 `LOCALAPPDATA` 目录，不启动 TUN 也不修改路由与防火墙）：
 
 ```powershell
-go vet ./...
-go test -race ./...
-go build -trimpath -tags embed_core -ldflags="-s -w -H=windowsgui" -o dist/WinkVPN-v3.2.4.exe ./windows/cmd/winkvpn
+dotnet publish windows/src/WinkVPN.Windows/WinkVPN.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .build-cache/publish-win-x64
+Copy-Item .build-cache/publish-win-x64/WinkVPN.exe dist/WinkVPN-v3.2.5.exe
 ./windows/scripts/test-packaged.ps1
 ```
-
-Windows 竞态检测需要启用 CGO 和兼容的 C 编译器。构建单文件 EXE 时将 CGO_ENABLED 设为 0。

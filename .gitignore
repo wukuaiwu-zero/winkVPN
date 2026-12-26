@@ -1,6 +1,8 @@
 .build-cache/
 dist/
-windows/internal/assets/*.gz
+windows/src/WinkVPN.Windows/Assets/*.gz
+windows/src/**/bin/
+windows/src/**/obj/
 android/app/src/main/jniLibs/
 android/.gradle/
 android/build/
